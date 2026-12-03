@@ -1,6 +1,6 @@
 {
   "SchemaVersion": 1,
-  "Description": "Known optional offline Windows CBS packages. Only catalogued package records in the Installed state are eligible for removal. Unknown packages and records in all other states are preserved.",
+  "Description": "Metadata and matching patterns for known Windows packages. The Recommended profile defines which catalog IDs are kept; unknown, ambiguous, and non-Installed inventory records are preserved.",
   "Packages": [
     {
       "Id": "internet-explorer",
@@ -10,7 +10,6 @@
       ],
       "Category": "Legacy",
       "Description": "Legacy Internet Explorer optional Windows package",
-      "DefaultKeep": false,
       "Protected": false
     },
     {
@@ -21,7 +20,6 @@
       ],
       "Category": "Language",
       "Description": "Handwriting recognition support for the image language",
-      "DefaultKeep": false,
       "Protected": false
     },
     {
@@ -32,7 +30,6 @@
       ],
       "Category": "Language",
       "Description": "OCR support for the image language",
-      "DefaultKeep": false,
       "Protected": false
     },
     {
@@ -43,7 +40,6 @@
       ],
       "Category": "Language",
       "Description": "Speech recognition support for the image language",
-      "DefaultKeep": false,
       "Protected": false
     },
     {
@@ -54,7 +50,6 @@
       ],
       "Category": "Language",
       "Description": "Text-to-speech support for the image language",
-      "DefaultKeep": false,
       "Protected": false
     },
     {
@@ -65,7 +60,6 @@
       ],
       "Category": "Media",
       "Description": "Legacy Windows Media Player servicing package",
-      "DefaultKeep": false,
       "Protected": false
     },
     {
@@ -76,7 +70,6 @@
       ],
       "Category": "Utilities",
       "Description": "Legacy Steps Recorder servicing package",
-      "DefaultKeep": false,
       "Protected": false
     },
     {
@@ -87,7 +80,6 @@
       ],
       "Category": "Utilities",
       "Description": "Tablet PC handwriting math recognition package",
-      "DefaultKeep": false,
       "Protected": false
     },
     {
@@ -98,7 +90,6 @@
       ],
       "Category": "Personalization",
       "Description": "Optional extended Windows wallpaper content",
-      "DefaultKeep": false,
       "Protected": false
     },
     {
@@ -109,7 +100,6 @@
       ],
       "Category": "Utilities",
       "Description": "Legacy WordPad feature-on-demand package",
-      "DefaultKeep": false,
       "Protected": false
     },
     {
@@ -120,7 +110,6 @@
       ],
       "Category": "Security",
       "Description": "Windows Hello facial recognition; protected because removing it can break face sign-in",
-      "DefaultKeep": true,
       "Protected": true
     }
   ]
