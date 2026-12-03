@@ -1054,6 +1054,40 @@ function Resolve-AppxDataFile {
     throw "AppX data file '$RelativePath' was not found locally and could not be downloaded."
 }
 
+
+
+# Recommended profiles, not catalogs, define the default keep selection.
+# Catalogs contain package metadata and hard protection rules only.
+function Import-RecommendedKeepProfile {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][string]$ProfileType,
+        [Parameter(Mandatory = $true)][hashtable]$CatalogById
+    )
+
+    $profile = Get-Content -LiteralPath $Path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+    if ($profile.SchemaVersion -ne 1 -or $null -eq $profile.PSObject.Properties["Keep"]) {
+        throw "$ProfileType Recommended profile '$Path' must use SchemaVersion 1 and contain a Keep array."
+    }
+
+    $keepLookup = @{}
+    foreach ($profileId in @($profile.Keep)) {
+        $id = [string]$profileId
+        if ([string]::IsNullOrWhiteSpace($id)) { continue }
+        if (-not $CatalogById.ContainsKey($id)) {
+            throw "$ProfileType Recommended profile '$Path' contains unknown catalog ID '$id'."
+        }
+        $keepLookup[$id] = $true
+    }
+
+    return [PSCustomObject]@{
+        Path = $Path
+        Profile = $profile
+        KeepLookup = $keepLookup
+    }
+}
+
 function Resolve-AppxMode {
     [CmdletBinding()]
     param([string]$RequestedMode, [string]$ProfilePath)
@@ -1091,7 +1125,10 @@ function Select-AppxProfileFile {
 
 function Show-AppxSelectionDialog {
     [CmdletBinding()]
-    param([Parameter(Mandatory = $true)][object[]]$Items)
+    param(
+        [Parameter(Mandatory = $true)][object[]]$Items,
+        [Parameter(Mandatory = $true)][hashtable]$RecommendedKeepLookup
+    )
 
     Add-Type -AssemblyName System.Windows.Forms
     Add-Type -AssemblyName System.Drawing
@@ -1122,7 +1159,7 @@ function Show-AppxSelectionDialog {
         $kind = if ($item.ManagedByAI) { "AI option" } elseif ($item.Protected) { "PROTECTED" } elseif (-not $item.IsKnown) { "UNKNOWN" } else { $item.Category }
         $displayText = if ($item.Name -eq $item.DisplayName) { "{0}  |  {1}" -f $item.Name, $kind } else { "{0}  |  {1}  |  {2}" -f $item.Name, $kind, $item.DisplayName }
         [void]$list.Items.Add($displayText)
-        $defaultChecked = [bool]($item.Protected -or $item.DefaultKeep -or -not $item.IsKnown)
+        $defaultChecked = [bool]($item.Protected -or $RecommendedKeepLookup.ContainsKey([string]$item.Id) -or -not $item.IsKnown)
         $list.SetItemChecked($i, $defaultChecked)
     }
 
@@ -1153,14 +1190,15 @@ function Show-AppxSelectionDialog {
     $recommended.Location = New-Object System.Drawing.Point(120, 545)
     $recommended.Size = New-Object System.Drawing.Size(115, 30)
     $recommended.Anchor = [System.Windows.Forms.AnchorStyles]::Bottom -bor [System.Windows.Forms.AnchorStyles]::Left
-    $recommended.Tag = $list
+    $recommended.Tag = [PSCustomObject]@{ List = $list; KeepLookup = $RecommendedKeepLookup }
     $recommended.Add_Click({
         param($sender, $eventArgs)
-        $targetList = $sender.Tag
+        $targetList = $sender.Tag.List
+        $recommendedKeepLookup = $sender.Tag.KeepLookup
         $entries = $targetList.Tag
         for ($index = 0; $index -lt $entries.Count; $index++) {
             $entry = $entries[$index]
-            $keep = [bool]($entry.Protected -or $entry.DefaultKeep -or -not $entry.IsKnown)
+            $keep = [bool]($entry.Protected -or $recommendedKeepLookup.ContainsKey([string]$entry.Id) -or -not $entry.IsKnown)
             $targetList.SetItemChecked($index, $keep)
         }
     })
@@ -1300,6 +1338,9 @@ function Invoke-AppxRemovalWorkflow {
             }
         }
 
+        $recommendedProfilePath = Resolve-AppxDataFile -RelativePath "Profiles/AppX/Recommended.json"
+        $recommendedProfileData = Import-RecommendedKeepProfile -Path $recommendedProfilePath -ProfileType "AppX" -CatalogById $catalogById
+
         # AI provisioned packages are handled by the dedicated AIRemove option later.
         # Show them in the AppX inventory, but do not offer a conflicting removal choice here.
         $aiManagedPatterns = @(
@@ -1339,7 +1380,6 @@ function Invoke-AppxRemovalWorkflow {
                 $friendlyName = $displayName
                 $category = "AI (managed by AI option)"
                 $isKnown = $false
-                $defaultKeep = $true
                 $protected = $true
             }
             elseif ($catalogItem) {
@@ -1347,7 +1387,6 @@ function Invoke-AppxRemovalWorkflow {
                 $friendlyName = [string]$catalogItem.Name
                 $category = [string]$catalogItem.Category
                 $isKnown = $true
-                $defaultKeep = [bool]$catalogItem.DefaultKeep
                 $protected = [bool]$catalogItem.Protected
             }
             else {
@@ -1355,7 +1394,6 @@ function Invoke-AppxRemovalWorkflow {
                 $friendlyName = $displayName
                 $category = "Unknown"
                 $isKnown = $false
-                $defaultKeep = $true
                 $protected = $false
             }
 
@@ -1366,7 +1404,6 @@ function Invoke-AppxRemovalWorkflow {
                     DisplayName = $displayName
                     Category = $category
                     IsKnown = $isKnown
-                    DefaultKeep = $defaultKeep
                     Protected = $protected
                     ManagedByAI = $aiManaged
                     PackageNames = @()
@@ -1391,7 +1428,7 @@ function Invoke-AppxRemovalWorkflow {
 
         if ($mode -eq "Interactive") {
             $selectionItems = @($groups.Values | Sort-Object Category, Name)
-            $selection = Show-AppxSelectionDialog -Items $selectionItems
+            $selection = Show-AppxSelectionDialog -Items $selectionItems -RecommendedKeepLookup $recommendedProfileData.KeepLookup
             if ($null -eq $selection) {
                 Write-Host "  AppX selection cancelled; no AppX packages were removed." -ForegroundColor Yellow
                 Write-Log -msg "Interactive AppX selection cancelled."
@@ -1407,7 +1444,7 @@ function Invoke-AppxRemovalWorkflow {
         }
         else {
             if ($mode -eq "Recommended") {
-                $profilePath = Resolve-AppxDataFile -RelativePath "Profiles/AppX/Recommended.json"
+                $profilePath = $recommendedProfileData.Path
             }
             elseif ($mode -eq "CustomProfile") {
                 $profilePath = $AppxProfilePath
@@ -1424,7 +1461,7 @@ function Invoke-AppxRemovalWorkflow {
             }
             else { throw "Unsupported AppX mode '$mode'." }
 
-            $profile = Get-Content -LiteralPath $profilePath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+            $profile = if ($mode -eq "Recommended") { $recommendedProfileData.Profile } else { Get-Content -LiteralPath $profilePath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop }
             if ($profile.SchemaVersion -ne 1 -or $null -eq $profile.PSObject.Properties["Keep"]) {
                 throw "AppX profile '$profilePath' must use SchemaVersion 1 and contain a Keep array."
             }
@@ -1633,7 +1670,10 @@ function Select-CapabilitiesProfileFile {
 
 function Show-CapabilitiesSelectionDialog {
     [CmdletBinding()]
-    param([Parameter(Mandatory = $true)][object[]]$Items)
+    param(
+        [Parameter(Mandatory = $true)][object[]]$Items,
+        [Parameter(Mandatory = $true)][hashtable]$RecommendedKeepLookup
+    )
 
     Add-Type -AssemblyName System.Windows.Forms
     Add-Type -AssemblyName System.Drawing
@@ -1664,7 +1704,7 @@ function Show-CapabilitiesSelectionDialog {
         $kind = if ($item.Protected) { "PROTECTED" } elseif (-not $item.IsKnown) { "UNKNOWN" } else { $item.Category }
         $displayText = if ($item.Name -eq $item.DisplayName) { "{0}  |  {1}" -f $item.Name, $kind } else { "{0}  |  {1}  |  {2}" -f $item.Name, $kind, $item.DisplayName }
         [void]$list.Items.Add($displayText)
-        $defaultChecked = [bool]($item.Protected -or $item.DefaultKeep -or -not $item.IsKnown)
+        $defaultChecked = [bool]($item.Protected -or $RecommendedKeepLookup.ContainsKey([string]$item.Id) -or -not $item.IsKnown)
         $list.SetItemChecked($i, $defaultChecked)
     }
 
@@ -1695,14 +1735,15 @@ function Show-CapabilitiesSelectionDialog {
     $recommended.Location = New-Object System.Drawing.Point(120, 545)
     $recommended.Size = New-Object System.Drawing.Size(115, 30)
     $recommended.Anchor = [System.Windows.Forms.AnchorStyles]::Bottom -bor [System.Windows.Forms.AnchorStyles]::Left
-    $recommended.Tag = $list
+    $recommended.Tag = [PSCustomObject]@{ List = $list; KeepLookup = $RecommendedKeepLookup }
     $recommended.Add_Click({
         param($sender, $eventArgs)
-        $targetList = $sender.Tag
+        $targetList = $sender.Tag.List
+        $recommendedKeepLookup = $sender.Tag.KeepLookup
         $entries = $targetList.Tag
         for ($index = 0; $index -lt $entries.Count; $index++) {
             $entry = $entries[$index]
-            $keep = [bool]($entry.Protected -or $entry.DefaultKeep -or -not $entry.IsKnown)
+            $keep = [bool]($entry.Protected -or $recommendedKeepLookup.ContainsKey([string]$entry.Id) -or -not $entry.IsKnown)
             $targetList.SetItemChecked($index, $keep)
         }
     })
@@ -1875,7 +1916,10 @@ function Select-WindowsPackageProfileFile {
 
 function Show-WindowsPackageSelectionDialog {
     [CmdletBinding()]
-    param([Parameter(Mandatory = $true)][object[]]$Items)
+    param(
+        [Parameter(Mandatory = $true)][object[]]$Items,
+        [Parameter(Mandatory = $true)][hashtable]$RecommendedKeepLookup
+    )
 
     Add-Type -AssemblyName System.Windows.Forms
     Add-Type -AssemblyName System.Drawing
@@ -1907,7 +1951,7 @@ function Show-WindowsPackageSelectionDialog {
         $releaseText = if ($item.ReleaseTypes.Count -gt 0) { $item.ReleaseTypes -join ", " } else { "Release type unavailable" }
         $displayText = "{0}  |  {1}  |  {2} Installed record(s)  |  {3}" -f $item.Name, $kind, $item.PackageNames.Count, $releaseText
         [void]$list.Items.Add($displayText)
-        $defaultChecked = [bool]($item.Protected -or $item.DefaultKeep)
+        $defaultChecked = [bool]($item.Protected -or $RecommendedKeepLookup.ContainsKey([string]$item.Id))
         $list.SetItemChecked($i, $defaultChecked)
     }
 
@@ -1938,14 +1982,15 @@ function Show-WindowsPackageSelectionDialog {
     $recommended.Location = New-Object System.Drawing.Point(120, 548)
     $recommended.Size = New-Object System.Drawing.Size(115, 30)
     $recommended.Anchor = [System.Windows.Forms.AnchorStyles]::Bottom -bor [System.Windows.Forms.AnchorStyles]::Left
-    $recommended.Tag = $list
+    $recommended.Tag = [PSCustomObject]@{ List = $list; KeepLookup = $RecommendedKeepLookup }
     $recommended.Add_Click({
         param($sender, $eventArgs)
-        $targetList = $sender.Tag
+        $targetList = $sender.Tag.List
+        $recommendedKeepLookup = $sender.Tag.KeepLookup
         $entries = $targetList.Tag
         for ($index = 0; $index -lt $entries.Count; $index++) {
             $entry = $entries[$index]
-            $keep = [bool]($entry.Protected -or $entry.DefaultKeep)
+            $keep = [bool]($entry.Protected -or $recommendedKeepLookup.ContainsKey([string]$entry.Id))
             $targetList.SetItemChecked($index, $keep)
         }
     })
@@ -2058,6 +2103,9 @@ function Invoke-WindowsPackageRemovalWorkflow {
             $catalogById[$id] = $catalogItem
         }
 
+        $recommendedProfilePath = Resolve-WindowsPackageDataFile -RelativePath "Profiles/WindowsPackages/Recommended.json"
+        $recommendedProfileData = Import-RecommendedKeepProfile -Path $recommendedProfilePath -ProfileType "Windows package" -CatalogById $catalogById
+
         $groups = @{}
         $unknownInstalled = 0
         $invalidRecords = 0
@@ -2114,7 +2162,6 @@ function Invoke-WindowsPackageRemovalWorkflow {
                     Category = if ([string]::IsNullOrWhiteSpace([string]$catalogItem.Category)) { "Other" } else { [string]$catalogItem.Category }
                     Description = [string]$catalogItem.Description
                     IsKnown = $true
-                    DefaultKeep = [bool]$catalogItem.DefaultKeep
                     Protected = [bool]$catalogItem.Protected
                     PackageNames = @()
                     ReleaseTypes = @()
@@ -2150,7 +2197,7 @@ function Invoke-WindowsPackageRemovalWorkflow {
 
         if ($mode -eq "Interactive") {
             $selectionItems = @($groups.Values | Sort-Object Category, Name)
-            $selection = Show-WindowsPackageSelectionDialog -Items $selectionItems
+            $selection = Show-WindowsPackageSelectionDialog -Items $selectionItems -RecommendedKeepLookup $recommendedProfileData.KeepLookup
             if ($null -eq $selection) {
                 Write-Host "  Windows package selection cancelled; no packages were removed." -ForegroundColor Yellow
                 Write-Log -msg "Interactive Windows package selection cancelled."
@@ -2165,7 +2212,7 @@ function Invoke-WindowsPackageRemovalWorkflow {
         }
         else {
             if ($mode -eq "Recommended") {
-                $profilePath = Resolve-WindowsPackageDataFile -RelativePath "Profiles/WindowsPackages/Recommended.json"
+                $profilePath = $recommendedProfileData.Path
             }
             elseif ($mode -eq "CustomProfile") {
                 $profilePath = $WindowsPackagesProfilePath
@@ -2184,7 +2231,7 @@ function Invoke-WindowsPackageRemovalWorkflow {
                 throw "Unsupported Windows package mode '$mode'."
             }
 
-            $profile = Get-Content -LiteralPath $profilePath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+            $profile = if ($mode -eq "Recommended") { $recommendedProfileData.Profile } else { Get-Content -LiteralPath $profilePath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop }
             if ($profile.SchemaVersion -ne 1 -or $null -eq $profile.PSObject.Properties["Keep"]) {
                 throw "Windows package profile '$profilePath' must use SchemaVersion 1 and contain a Keep array."
             }
@@ -2342,6 +2389,9 @@ function Invoke-CapabilityRemovalWorkflow {
             $catalogById[$id] = $catalogItem
         }
 
+        $recommendedProfilePath = Resolve-CapabilityDataFile -RelativePath "Profiles/Capabilities/Recommended.json"
+        $recommendedProfileData = Import-RecommendedKeepProfile -Path $recommendedProfilePath -ProfileType "Windows capability" -CatalogById $catalogById
+
         $groups = @{}
         $invalidRecords = 0
         $ambiguousRecords = 0
@@ -2383,7 +2433,6 @@ function Invoke-CapabilityRemovalWorkflow {
                 $friendlyName = [string]$catalogItem.Name
                 $category = [string]$catalogItem.Category
                 $isKnown = $true
-                $defaultKeep = [bool]$catalogItem.DefaultKeep
                 $protected = [bool]$catalogItem.Protected
             }
             else {
@@ -2393,7 +2442,6 @@ function Invoke-CapabilityRemovalWorkflow {
                 $friendlyName = $actualDisplayName
                 $category = "Unknown"
                 $isKnown = $false
-                $defaultKeep = $true
                 $protected = $false
             }
 
@@ -2405,7 +2453,6 @@ function Invoke-CapabilityRemovalWorkflow {
                     DisplayName = $capabilityName
                     Category = $resolvedCategory
                     IsKnown = $isKnown
-                    DefaultKeep = $defaultKeep
                     Protected = $protected
                     CapabilityNames = @()
                 }
@@ -2429,7 +2476,7 @@ function Invoke-CapabilityRemovalWorkflow {
 
         if ($mode -eq "Interactive") {
             $selectionItems = @($groups.Values | Sort-Object Category, Name)
-            $selection = Show-CapabilitiesSelectionDialog -Items $selectionItems
+            $selection = Show-CapabilitiesSelectionDialog -Items $selectionItems -RecommendedKeepLookup $recommendedProfileData.KeepLookup
             if ($null -eq $selection) {
                 Write-Host "  Capability selection cancelled; no capabilities were removed." -ForegroundColor Yellow
                 Write-Log -msg "Interactive capability selection cancelled."
@@ -2445,7 +2492,7 @@ function Invoke-CapabilityRemovalWorkflow {
         }
         else {
             if ($mode -eq "Recommended") {
-                $profilePath = Resolve-CapabilityDataFile -RelativePath "Profiles/Capabilities/Recommended.json"
+                $profilePath = $recommendedProfileData.Path
             }
             elseif ($mode -eq "CustomProfile") {
                 $profilePath = $CapabilitiesProfilePath
@@ -2462,7 +2509,7 @@ function Invoke-CapabilityRemovalWorkflow {
             }
             else { throw "Unsupported capabilities mode '$mode'." }
 
-            $profile = Get-Content -LiteralPath $profilePath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+            $profile = if ($mode -eq "Recommended") { $recommendedProfileData.Profile } else { Get-Content -LiteralPath $profilePath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop }
             if ($profile.SchemaVersion -ne 1 -or $null -eq $profile.PSObject.Properties["Keep"]) {
                 throw "Capability profile '$profilePath' must use SchemaVersion 1 and contain a Keep array."
             }

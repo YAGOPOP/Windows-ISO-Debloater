@@ -1,6 +1,6 @@
 {
   "SchemaVersion": 1,
-  "Description": "Known optional installed Windows capabilities. Recommended removes catalogued optional capabilities not listed in the profile Keep array; unknown capabilities are preserved.",
+  "Description": "Metadata and matching patterns for known Windows capabilities. The Recommended profile defines which catalog IDs are kept; unknown or ambiguous inventory records are preserved.",
   "Capabilities": [
     {
       "Id": "hello-face",
@@ -10,7 +10,6 @@
       ],
       "Category": "Security",
       "Description": "Windows Hello facial recognition capability",
-      "DefaultKeep": true,
       "Protected": true
     },
     {
@@ -22,7 +21,6 @@
       ],
       "Category": "Browser",
       "Description": "Legacy Internet Explorer optional capability",
-      "DefaultKeep": false,
       "Protected": false
     },
     {
@@ -33,7 +31,6 @@
       ],
       "Category": "Language",
       "Description": "Handwriting recognition support for the image language",
-      "DefaultKeep": false,
       "Protected": false
     },
     {
@@ -44,7 +41,6 @@
       ],
       "Category": "Language",
       "Description": "OCR support for the image language",
-      "DefaultKeep": false,
       "Protected": false
     },
     {
@@ -55,7 +51,6 @@
       ],
       "Category": "Language",
       "Description": "Speech recognition support for the image language",
-      "DefaultKeep": false,
       "Protected": false
     },
     {
@@ -66,7 +61,6 @@
       ],
       "Category": "Language",
       "Description": "Text-to-speech support for the image language",
-      "DefaultKeep": false,
       "Protected": false
     },
     {
@@ -77,7 +71,6 @@
       ],
       "Category": "Utilities",
       "Description": "Handwritten mathematical expression recognition",
-      "DefaultKeep": false,
       "Protected": false
     },
     {
@@ -88,7 +81,6 @@
       ],
       "Category": "Media",
       "Description": "Legacy Windows Media Player capability",
-      "DefaultKeep": false,
       "Protected": false
     },
     {
@@ -99,7 +91,6 @@
       ],
       "Category": "Developer",
       "Description": "Legacy PowerShell Integrated Scripting Environment",
-      "DefaultKeep": false,
       "Protected": false
     },
     {
@@ -110,7 +101,6 @@
       ],
       "Category": "Utilities",
       "Description": "Legacy Steps Recorder component",
-      "DefaultKeep": false,
       "Protected": false
     },
     {
@@ -121,7 +111,6 @@
       ],
       "Category": "Utilities",
       "Description": "Legacy WordPad capability",
-      "DefaultKeep": false,
       "Protected": false
     }
   ]
