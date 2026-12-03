@@ -721,7 +721,8 @@ function Resolve-ImageIndex {
 
 # Resolve Oscdimg from installed Windows ADK; retain the workspace copy/download as fallback.
 $script:OscdimgSelection = Resolve-PreferredOscdimgPath
-$Oscdimg = Join-Path -Path $script:WorkRoot -ChildPath 'Tools\oscdimg.exe'
+$OscdimgDownloadPath = Join-Path -Path $script:WorkRoot -ChildPath 'Tools\oscdimg.exe'
+$Oscdimg = $OscdimgDownloadPath
 
 if ($script:OscdimgSelection) {
     $Oscdimg = $script:OscdimgSelection.Path
@@ -736,7 +737,7 @@ else {
     Write-Log -msg "No installed ADK OSCDIMG executable found. Workspace download fallback will be used if required."
 }
 
-$OscdimgPath = Split-Path -Path $Oscdimg -Parent
+$OscdimgPath = Split-Path -Path $OscdimgDownloadPath -Parent
 
 # Autounattend.xml Path
 $autounattendXmlPath = Join-Path -Path $scriptDirectory -ChildPath "Autounattend.xml"
@@ -3616,8 +3617,12 @@ Write-Log -msg "ISO output path set to: $ISOFile"
 
 if ($DoUseOscdimg) {
     if (-not (Test-Path -Path $Oscdimg)) {
-        Write-Log -msg "Oscdimg.exe not found at '$Oscdimg'"
-        Write-Host "`nOscdimg.exe not found at '$Oscdimg'." -ForegroundColor Red
+        $missingOscdimgPath = $Oscdimg
+        $Oscdimg = $OscdimgDownloadPath
+        $OscdimgPath = Split-Path -Path $OscdimgDownloadPath -Parent
+
+        Write-Log -msg "Oscdimg.exe not found at '$missingOscdimgPath'; workspace download fallback will be used."
+        Write-Host "`nOscdimg.exe not found at '$missingOscdimgPath'." -ForegroundColor Red
         Write-Host "`nTrying to Download oscdimg.exe..." -ForegroundColor Cyan
 
         Test-InternetConnection | Out-Null
