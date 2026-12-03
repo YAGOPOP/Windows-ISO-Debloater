@@ -1020,7 +1020,7 @@ $DoCapabilitiesRemove = Get-ParameterValue -ParameterValue $CapabilitiesRemove -
 $DoWindowsPackagesRemove = Get-ParameterValue -ParameterValue $WindowsPackagesRemove -DefaultValue $false -Question "Remove optional Windows packages?" -Description "Default: No. Uses a package keep profile; only known Installed packages are eligible for removal."
 $DoAIRemove = $false
 if ($buildNumber -ge 22000) {
-    $DoAIRemove = Get-ParameterValue -ParameterValue $AIRemove -DefaultValue $true -Question "Remove optional AI components?" -Description "Default: No. Removes provisioned AI apps and applies related app restrictions."
+    $DoAIRemove = Get-ParameterValue -ParameterValue $AIRemove -DefaultValue $true -Question "Remove optional AI components?" -Description "Default: Yes. Removes provisioned AI apps and applies related app restrictions."
 }
 $DoTPMBypass = Get-ParameterValue -ParameterValue $TPMBypass -DefaultValue $true -Question "Bypass Windows Setup hardware checks?" -Description "Default: No. Optional LabConfig overrides; hardware remains unsupported if it does not meet requirements."
 $DoDisableDeviceEncryption = Get-ParameterValue -ParameterValue $DisableDeviceEncryption -DefaultValue $true -Question "Prevent automatic Device Encryption?" -Description "Default: Yes. Does not decrypt already-encrypted drives."
