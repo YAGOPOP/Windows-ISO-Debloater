@@ -1107,7 +1107,10 @@ function Select-AppxProfileFile {
 
 function Show-AppxSelectionDialog {
     [CmdletBinding()]
-    param([Parameter(Mandatory = $true)][object[]]$Items)
+    param(
+        [Parameter(Mandatory = $true)][object[]]$Items,
+        [Parameter(Mandatory = $true)][hashtable]$RecommendedKeepLookup
+    )
 
     Add-Type -AssemblyName System.Windows.Forms
     Add-Type -AssemblyName System.Drawing
@@ -1138,7 +1141,7 @@ function Show-AppxSelectionDialog {
         $kind = if ($item.ManagedByAI) { "AI option" } elseif ($item.Protected) { "PROTECTED" } elseif (-not $item.IsKnown) { "UNKNOWN" } else { $item.Category }
         $displayText = if ($item.Name -eq $item.DisplayName) { "{0}  |  {1}" -f $item.Name, $kind } else { "{0}  |  {1}  |  {2}" -f $item.Name, $kind, $item.DisplayName }
         [void]$list.Items.Add($displayText)
-        $defaultChecked = [bool]($item.Protected -or $item.DefaultKeep -or -not $item.IsKnown)
+        $defaultChecked = [bool]($item.Protected -or $RecommendedKeepLookup.ContainsKey([string]$item.Id) -or -not $item.IsKnown)
         $list.SetItemChecked($i, $defaultChecked)
     }
 
@@ -1169,14 +1172,15 @@ function Show-AppxSelectionDialog {
     $recommended.Location = New-Object System.Drawing.Point(120, 545)
     $recommended.Size = New-Object System.Drawing.Size(115, 30)
     $recommended.Anchor = [System.Windows.Forms.AnchorStyles]::Bottom -bor [System.Windows.Forms.AnchorStyles]::Left
-    $recommended.Tag = $list
+    $recommended.Tag = [PSCustomObject]@{ List = $list; KeepLookup = $RecommendedKeepLookup }
     $recommended.Add_Click({
         param($sender, $eventArgs)
-        $targetList = $sender.Tag
+        $targetList = $sender.Tag.List
+        $recommendedKeepLookup = $sender.Tag.KeepLookup
         $entries = $targetList.Tag
         for ($index = 0; $index -lt $entries.Count; $index++) {
             $entry = $entries[$index]
-            $keep = [bool]($entry.Protected -or $entry.DefaultKeep -or -not $entry.IsKnown)
+            $keep = [bool]($entry.Protected -or $recommendedKeepLookup.ContainsKey([string]$entry.Id) -or -not $entry.IsKnown)
             $targetList.SetItemChecked($index, $keep)
         }
     })
@@ -1355,7 +1359,6 @@ function Invoke-AppxRemovalWorkflow {
                 $friendlyName = $displayName
                 $category = "AI (managed by AI option)"
                 $isKnown = $false
-                $defaultKeep = $true
                 $protected = $true
             }
             elseif ($catalogItem) {
@@ -1363,7 +1366,6 @@ function Invoke-AppxRemovalWorkflow {
                 $friendlyName = [string]$catalogItem.Name
                 $category = [string]$catalogItem.Category
                 $isKnown = $true
-                $defaultKeep = [bool]$catalogItem.DefaultKeep
                 $protected = [bool]$catalogItem.Protected
             }
             else {
@@ -1371,7 +1373,6 @@ function Invoke-AppxRemovalWorkflow {
                 $friendlyName = $displayName
                 $category = "Unknown"
                 $isKnown = $false
-                $defaultKeep = $true
                 $protected = $false
             }
 
@@ -1382,7 +1383,6 @@ function Invoke-AppxRemovalWorkflow {
                     DisplayName = $displayName
                     Category = $category
                     IsKnown = $isKnown
-                    DefaultKeep = $defaultKeep
                     Protected = $protected
                     ManagedByAI = $aiManaged
                     PackageNames = @()
@@ -1649,7 +1649,10 @@ function Select-CapabilitiesProfileFile {
 
 function Show-CapabilitiesSelectionDialog {
     [CmdletBinding()]
-    param([Parameter(Mandatory = $true)][object[]]$Items)
+    param(
+        [Parameter(Mandatory = $true)][object[]]$Items,
+        [Parameter(Mandatory = $true)][hashtable]$RecommendedKeepLookup
+    )
 
     Add-Type -AssemblyName System.Windows.Forms
     Add-Type -AssemblyName System.Drawing
@@ -1680,7 +1683,7 @@ function Show-CapabilitiesSelectionDialog {
         $kind = if ($item.Protected) { "PROTECTED" } elseif (-not $item.IsKnown) { "UNKNOWN" } else { $item.Category }
         $displayText = if ($item.Name -eq $item.DisplayName) { "{0}  |  {1}" -f $item.Name, $kind } else { "{0}  |  {1}  |  {2}" -f $item.Name, $kind, $item.DisplayName }
         [void]$list.Items.Add($displayText)
-        $defaultChecked = [bool]($item.Protected -or $item.DefaultKeep -or -not $item.IsKnown)
+        $defaultChecked = [bool]($item.Protected -or $RecommendedKeepLookup.ContainsKey([string]$item.Id) -or -not $item.IsKnown)
         $list.SetItemChecked($i, $defaultChecked)
     }
 
@@ -1711,14 +1714,15 @@ function Show-CapabilitiesSelectionDialog {
     $recommended.Location = New-Object System.Drawing.Point(120, 545)
     $recommended.Size = New-Object System.Drawing.Size(115, 30)
     $recommended.Anchor = [System.Windows.Forms.AnchorStyles]::Bottom -bor [System.Windows.Forms.AnchorStyles]::Left
-    $recommended.Tag = $list
+    $recommended.Tag = [PSCustomObject]@{ List = $list; KeepLookup = $RecommendedKeepLookup }
     $recommended.Add_Click({
         param($sender, $eventArgs)
-        $targetList = $sender.Tag
+        $targetList = $sender.Tag.List
+        $recommendedKeepLookup = $sender.Tag.KeepLookup
         $entries = $targetList.Tag
         for ($index = 0; $index -lt $entries.Count; $index++) {
             $entry = $entries[$index]
-            $keep = [bool]($entry.Protected -or $entry.DefaultKeep -or -not $entry.IsKnown)
+            $keep = [bool]($entry.Protected -or $recommendedKeepLookup.ContainsKey([string]$entry.Id) -or -not $entry.IsKnown)
             $targetList.SetItemChecked($index, $keep)
         }
     })
@@ -1891,7 +1895,10 @@ function Select-WindowsPackageProfileFile {
 
 function Show-WindowsPackageSelectionDialog {
     [CmdletBinding()]
-    param([Parameter(Mandatory = $true)][object[]]$Items)
+    param(
+        [Parameter(Mandatory = $true)][object[]]$Items,
+        [Parameter(Mandatory = $true)][hashtable]$RecommendedKeepLookup
+    )
 
     Add-Type -AssemblyName System.Windows.Forms
     Add-Type -AssemblyName System.Drawing
@@ -1923,7 +1930,7 @@ function Show-WindowsPackageSelectionDialog {
         $releaseText = if ($item.ReleaseTypes.Count -gt 0) { $item.ReleaseTypes -join ", " } else { "Release type unavailable" }
         $displayText = "{0}  |  {1}  |  {2} Installed record(s)  |  {3}" -f $item.Name, $kind, $item.PackageNames.Count, $releaseText
         [void]$list.Items.Add($displayText)
-        $defaultChecked = [bool]($item.Protected -or $item.DefaultKeep)
+        $defaultChecked = [bool]($item.Protected -or $RecommendedKeepLookup.ContainsKey([string]$item.Id))
         $list.SetItemChecked($i, $defaultChecked)
     }
 
@@ -1954,14 +1961,15 @@ function Show-WindowsPackageSelectionDialog {
     $recommended.Location = New-Object System.Drawing.Point(120, 548)
     $recommended.Size = New-Object System.Drawing.Size(115, 30)
     $recommended.Anchor = [System.Windows.Forms.AnchorStyles]::Bottom -bor [System.Windows.Forms.AnchorStyles]::Left
-    $recommended.Tag = $list
+    $recommended.Tag = [PSCustomObject]@{ List = $list; KeepLookup = $RecommendedKeepLookup }
     $recommended.Add_Click({
         param($sender, $eventArgs)
-        $targetList = $sender.Tag
+        $targetList = $sender.Tag.List
+        $recommendedKeepLookup = $sender.Tag.KeepLookup
         $entries = $targetList.Tag
         for ($index = 0; $index -lt $entries.Count; $index++) {
             $entry = $entries[$index]
-            $keep = [bool]($entry.Protected -or $entry.DefaultKeep)
+            $keep = [bool]($entry.Protected -or $recommendedKeepLookup.ContainsKey([string]$entry.Id))
             $targetList.SetItemChecked($index, $keep)
         }
     })
@@ -2130,7 +2138,6 @@ function Invoke-WindowsPackageRemovalWorkflow {
                     Category = if ([string]::IsNullOrWhiteSpace([string]$catalogItem.Category)) { "Other" } else { [string]$catalogItem.Category }
                     Description = [string]$catalogItem.Description
                     IsKnown = $true
-                    DefaultKeep = [bool]$catalogItem.DefaultKeep
                     Protected = [bool]$catalogItem.Protected
                     PackageNames = @()
                     ReleaseTypes = @()
@@ -2399,7 +2406,6 @@ function Invoke-CapabilityRemovalWorkflow {
                 $friendlyName = [string]$catalogItem.Name
                 $category = [string]$catalogItem.Category
                 $isKnown = $true
-                $defaultKeep = [bool]$catalogItem.DefaultKeep
                 $protected = [bool]$catalogItem.Protected
             }
             else {
@@ -2409,7 +2415,6 @@ function Invoke-CapabilityRemovalWorkflow {
                 $friendlyName = $actualDisplayName
                 $category = "Unknown"
                 $isKnown = $false
-                $defaultKeep = $true
                 $protected = $false
             }
 
@@ -2421,7 +2426,6 @@ function Invoke-CapabilityRemovalWorkflow {
                     DisplayName = $capabilityName
                     Category = $resolvedCategory
                     IsKnown = $isKnown
-                    DefaultKeep = $defaultKeep
                     Protected = $protected
                     CapabilityNames = @()
                 }
