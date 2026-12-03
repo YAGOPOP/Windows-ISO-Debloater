@@ -96,7 +96,8 @@
       "Id": "clipchamp",
       "Name": "Clipchamp",
       "DisplayNames": [
-        "Clipchamp"
+        "Clipchamp",
+        "Clipchamp.Clipchamp"
       ],
       "Category": "Media",
       "Description": "Clipchamp video editor",
