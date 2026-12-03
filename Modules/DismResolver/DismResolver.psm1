@@ -1,11 +1,15 @@
 # DismResolver.psm1
-# Discovers the newest locally installed DISM executable from Windows ADK
-# and falls back to the operating system's inbox DISM when no newer ADK copy
-# is available.
+# Resolves the preferred native DISM executable using the shared ADK inventory.
 
 Set-StrictMode -Version 2.0
 
-function ConvertTo-DismVersion {
+$adkResolverPath = Join-Path -Path $PSScriptRoot -ChildPath '..\AdkResolver\AdkResolver.psm1'
+if (-not (Test-Path -LiteralPath $adkResolverPath -PathType Leaf)) {
+    throw "Required ADK resolver module was not found: '$adkResolverPath'."
+}
+Import-Module -Name $adkResolverPath -ErrorAction Stop
+
+function ConvertTo-DismFileVersion {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)]
@@ -26,112 +30,92 @@ function ConvertTo-DismVersion {
     return $null
 }
 
-function Get-WindowsKitsRoots {
+function Resolve-PreferredDismPath {
     [CmdletBinding()]
     param()
 
-    $registryPaths = @(
-        'HKLM:\SOFTWARE\Microsoft\Windows Kits\Installed Roots',
-        'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows Kits\Installed Roots'
-    )
-
-    $roots = foreach ($registryPath in $registryPaths) {
-        try {
-            $value = (Get-ItemProperty -LiteralPath $registryPath -Name KitsRoot10 -ErrorAction Stop).KitsRoot10
-            if (-not [string]::IsNullOrWhiteSpace($value)) {
-                [System.IO.Path]::GetFullPath($value)
-            }
-        }
-        catch {
-            # ADK is optional; missing registry keys are expected.
-        }
+    $systemDismDirectory = if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess) {
+        'Sysnative'
+    }
+    else {
+        'System32'
     }
 
-    @($roots | Select-Object -Unique)
-}
-
-function Resolve-PreferredDismPath {
-    <#
-    .SYNOPSIS
-        Selects a newer Windows ADK DISM when available; otherwise uses inbox DISM.
-
-    .DESCRIPTION
-        This is a host-version heuristic, not a guarantee that every DISM feature
-        is compatible with every target image. The selected DISM should be at
-        least as new as the target Windows image being serviced.
-    #>
-    [CmdletBinding()]
-    param()
-
-    $systemDismDirectory = if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess) { 'Sysnative' } else { 'System32' }
     $systemDism = Join-Path -Path $env:windir -ChildPath (Join-Path -Path $systemDismDirectory -ChildPath 'dism.exe')
     if (-not (Test-Path -LiteralPath $systemDism -PathType Leaf)) {
         throw "The inbox DISM executable was not found at '$systemDism'."
     }
 
-    $systemVersion = ConvertTo-DismVersion -Path $systemDism
+    $systemVersion = ConvertTo-DismFileVersion -Path $systemDism
     if (-not $systemVersion) {
         throw "Unable to determine the inbox DISM file version: '$systemDism'."
     }
 
-    $architecture = $env:PROCESSOR_ARCHITECTURE
-    if ([Environment]::Is64BitOperatingSystem -and $env:PROCESSOR_ARCHITEW6432) {
-        $architecture = $env:PROCESSOR_ARCHITEW6432
-    }
+    $candidateDefinitions = New-Object System.Collections.Generic.List[object]
 
-    if ($architecture -match '^(?i:ARM64)$') {
-        $adkArchitectures = @('arm64')
-    }
-    elseif ($architecture -match '^(?i:AMD64|x64)$') {
-        $adkArchitectures = @('amd64')
-    }
-    else {
-        $adkArchitectures = @('x86')
-    }
-
-    $candidatePaths = New-Object System.Collections.Generic.List[string]
-    foreach ($kitsRoot in (Get-WindowsKitsRoots)) {
-        $deploymentTools = Join-Path -Path $kitsRoot -ChildPath 'Assessment and Deployment Kit\Deployment Tools'
-
-        foreach ($adkArchitecture in $adkArchitectures) {
-            # Current ADK layout.
-            $candidatePaths.Add((Join-Path $deploymentTools "$adkArchitecture\DISM\dism.exe"))
+    foreach ($adk in (Get-InstalledWindowsAdk)) {
+        # Microsoft documents this versioned ADK DISM location.
+        $documentedPath = Join-Path -Path $adk.DeploymentToolsPath -ChildPath '10\DISM\dism.exe'
+        if (Test-Path -LiteralPath $documentedPath -PathType Leaf) {
+            $candidateDefinitions.Add([PSCustomObject]@{
+                Path         = $documentedPath
+                Architecture = 'ADK deployment tools'
+                KitsRoot     = $adk.KitsRoot
+                RegistryView = $adk.RegistryView
+            })
         }
-    }
 
-    $adkCandidates = foreach ($candidatePath in ($candidatePaths | Select-Object -Unique)) {
-        if (Test-Path -LiteralPath $candidatePath -PathType Leaf) {
-            $candidateVersion = ConvertTo-DismVersion -Path $candidatePath
-            if ($candidateVersion) {
-                [PSCustomObject]@{
-                    Path = $candidatePath
-                    Version = $candidateVersion
-                    Source = 'Windows ADK'
-                }
+        # Also check architecture-specific layouts used by some ADK distributions.
+        foreach ($architecture in (Get-AdkToolArchitectures)) {
+            $candidatePath = Join-Path -Path $adk.DeploymentToolsPath -ChildPath "$architecture\DISM\dism.exe"
+            if (Test-Path -LiteralPath $candidatePath -PathType Leaf) {
+                $candidateDefinitions.Add([PSCustomObject]@{
+                    Path         = $candidatePath
+                    Architecture = $architecture
+                    KitsRoot     = $adk.KitsRoot
+                    RegistryView = $adk.RegistryView
+                })
             }
         }
     }
 
+    $adkCandidates = foreach ($definition in ($candidateDefinitions | Sort-Object -Property Path -Unique)) {
+        $candidateVersion = ConvertTo-DismFileVersion -Path $definition.Path
+        if (-not $candidateVersion) {
+            continue
+        }
+
+        [PSCustomObject]@{
+            Path         = $definition.Path
+            Version      = $candidateVersion
+            Source       = 'Windows ADK'
+            Architecture = $definition.Architecture
+            KitsRoot     = $definition.KitsRoot
+            RegistryView = $definition.RegistryView
+        }
+    }
+
+    $adkCandidates = @($adkCandidates | Where-Object { $null -ne $_ })
     $newestAdk = $adkCandidates |
         Sort-Object -Property Version -Descending |
         Select-Object -First 1
 
     if ($newestAdk -and $newestAdk.Version -gt $systemVersion) {
         return [PSCustomObject]@{
-            Path = $newestAdk.Path
-            Version = $newestAdk.Version
-            Source = $newestAdk.Source
-            SystemPath = $systemDism
+            Path          = $newestAdk.Path
+            Version       = $newestAdk.Version
+            Source        = $newestAdk.Source
+            SystemPath    = $systemDism
             SystemVersion = $systemVersion
             AdkCandidates = @($adkCandidates)
         }
     }
 
     return [PSCustomObject]@{
-        Path = $systemDism
-        Version = $systemVersion
-        Source = 'Windows inbox'
-        SystemPath = $systemDism
+        Path          = $systemDism
+        Version       = $systemVersion
+        Source        = 'Windows inbox'
+        SystemPath    = $systemDism
         SystemVersion = $systemVersion
         AdkCandidates = @($adkCandidates)
     }
