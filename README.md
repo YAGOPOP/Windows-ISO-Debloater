@@ -274,9 +274,11 @@ The script uses Microsoft's `oscdimg.exe` to create bootable ISO images. If it i
 .\isoDebloaterScript.ps1 -useOscdimg yes
 ```
 
-For a local copy, install the **Deployment Tools** component of the [Windows ADK](https://learn.microsoft.com/en-us/windows-hardware/get-started/adk-install). The usual installation path is:
+When Windows ADK Deployment Tools are installed, the script discovers the ADK root through the `KitsRoot10` registry value and searches the architecture-specific Deployment Tools directories for `oscdimg.exe`. It uses the installed ADK copy automatically. If no installed copy is found, the script retains its existing download fallback and stores the executable in the temporary workspace.
 
-`C:\Program Files (x86)\Windows Kits\10\Assessment and Deployment Kit\Deployment Tools\amd64\Oscdimg`
+Native DISM selection uses the same shared ADK discovery module. The script compares the discovered ADK DISM file version with the inbox Windows DISM version and selects the newer executable. If no newer ADK DISM is found, it uses the inbox copy. PowerShell DISM cmdlets remain available unless native DISM is explicitly requested or used as a fallback.
+
+The discovery code is organized under `Modules/AdkResolver`, `Modules/DismResolver`, and `Modules/OscdimgResolver`. The bootstrap downloader fetches the complete `Modules` directory recursively.
 
 ### IMAPI2FS (alternative)
 
