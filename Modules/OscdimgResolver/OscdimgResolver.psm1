@@ -62,7 +62,7 @@ function Resolve-PreferredOscdimgPath {
         }
     }
 
-    $candidates = @($candidates)
+    $candidates = @($candidates | Where-Object { $null -ne $_ })
     if ($candidates.Count -eq 0) {
         return $null
     }
