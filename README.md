@@ -25,7 +25,7 @@ The following mechanisms have been removed:
 - **AppX applications:** removal is enabled by default. Choose a Recommended profile, an interactive keep list, or a reusable custom JSON profile. The workflow inventories the mounted image first, removes only catalogued optional apps excluded from the keep profile, and preserves unknown packages by default.
 - **Windows capabilities:** removal is enabled by default and uses an inventory-driven keep-profile workflow. The script inventories installed capabilities from the mounted image, matches known entries against `Data/CapabilityCatalog.json`, and removes known optional capabilities excluded from the selected profile. Unknown and ambiguous capabilities are preserved by default. Choose a Recommended profile, an interactive keep list, or a reusable custom JSON profile.
 - **Low-level Windows packages:** these are independent from Capabilities and use their own inventory/catalog/keep-profile workflow. Only known packages whose DISM state is exactly `Installed` are eligible for removal; unknown, ambiguous, invalid, superseded, staged, pending, and other non-Installed records are preserved. Removal is **disabled by default**. Enable it with `-WindowsPackagesRemove yes` and choose a Recommended, Interactive, or CustomProfile keep list.
-- **AI components:** optional on Windows 11 builds (22000 or later); disabled by default. When enabled, the script removes matching provisioned AppX packages and applies the related AI settings.
+- **AI components:** enabled by default on Windows 11 builds (22000 or later). When enabled, the script removes matching provisioned AppX packages and applies the related AI settings. Use `-AIRemove no` to skip this step.
 - **Windows Setup hardware checks:** the optional `-TPMBypass yes` setting writes the five `LabConfig` values (TPM, Secure Boot, storage, CPU, and RAM checks) to the Windows Setup environment in `boot.wim` index 2. It does not fake hardware eligibility or suppress compatibility warnings. Installing on unsupported hardware remains unsupported and may affect compatibility, servicing, or updates.
 - **Optimized image mounting:** enabled by default. The script mounts `install.wim` and `boot.wim` with the DISM `-Optimize` / `/Optimize` option to reduce initial mount time; the first access to some directories can take longer. Disable it with `-OptimizeMount no`.
 - **Automatic Windows Updates:** disabled by default through the `NoAutoUpdate=1` policy at `WindowsUpdate\AU`. This disables automatic updates; it does not stop the Windows Update service. Use `-DisableAutoUpdate no` to leave this policy unchanged.
@@ -93,7 +93,7 @@ You can also use **Code → Download ZIP** on [this repository](https://github.c
 -WindowsPackagesRemove "yes"      # Enable Windows package keep-profile workflow [Default: no]
 -WindowsPackagesMode "Recommended" # Recommended, Interactive, or CustomProfile
 -WindowsPackagesProfilePath "path\profile.json" # Windows package JSON keep profile; used with CustomProfile
--AIRemove "yes"                   # Remove optional AI components on Windows 11 [Default: no]
+-AIRemove "yes"                   # Remove optional AI components on Windows 11 [Default: yes]
 -TPMBypass "yes"                  # Apply the optional LabConfig setup-check bypass [Default: no]
 -DisableDeviceEncryption "yes"    # Prevent automatic Device Encryption [Default: yes]
 -UserFoldersEnable "yes"          # Restore user folders in Explorer [Default: yes]
