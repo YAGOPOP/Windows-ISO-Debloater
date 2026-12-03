@@ -74,7 +74,8 @@ function Resolve-PreferredDismPath {
         }
     }
 
-    $newestAdk = @($adkCandidates) |
+    $adkCandidates = @($adkCandidates | Where-Object { $null -ne $_ })
+    $newestAdk = $adkCandidates |
         Sort-Object -Property Version -Descending |
         Select-Object -First 1
 
