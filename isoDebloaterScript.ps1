@@ -208,13 +208,20 @@ function Write-Log {
 }
 
 
-# Resolve the preferred native DISM executable once, before any DISM calls.
+# Resolve Windows ADK tools through dedicated modules.
 $script:dismResolverModule = Join-Path -Path $PSScriptRoot -ChildPath 'Modules\DismResolver\DismResolver.psm1'
-if (-not (Test-Path -LiteralPath $script:dismResolverModule -PathType Leaf)) {
-    throw "Required DISM resolver module was not found: '$script:dismResolverModule'."
+$script:oscdimgResolverModule = Join-Path -Path $PSScriptRoot -ChildPath 'Modules\OscdimgResolver\OscdimgResolver.psm1'
+
+foreach ($modulePath in @($script:dismResolverModule, $script:oscdimgResolverModule)) {
+    if (-not (Test-Path -LiteralPath $modulePath -PathType Leaf)) {
+        throw "Required tool resolver module was not found: '$modulePath'."
+    }
 }
 
 Import-Module -Name $script:dismResolverModule -Force -ErrorAction Stop
+Import-Module -Name $script:oscdimgResolverModule -Force -ErrorAction Stop
+
+# Resolve the preferred native DISM executable once, before any DISM calls.
 $script:DismSelection = Resolve-PreferredDismPath
 $script:NativeDismPath = $script:DismSelection.Path
 
@@ -222,7 +229,7 @@ Write-Host ("Selected native DISM: {0} ({1}, {2})" -f $script:NativeDismPath, $s
 Write-Log -msg ("Selected native DISM: {0} | Version: {1} | Source: {2}" -f $script:NativeDismPath, $script:DismSelection.Version, $script:DismSelection.Source)
 Write-Log -msg ("Inbox DISM: {0} | Version: {1}" -f $script:DismSelection.SystemPath, $script:DismSelection.SystemVersion)
 foreach ($candidate in $script:DismSelection.AdkCandidates) {
-    Write-Log -msg ("Detected ADK DISM: {0} | Version: {1}" -f $candidate.Path, $candidate.Version)
+    Write-Log -msg ("Detected ADK DISM: {0} | Version: {1} | Architecture: {2}" -f $candidate.Path, $candidate.Version, $candidate.Architecture)
 }
 
 function Initialize-WorkDirectory {
@@ -712,12 +719,23 @@ function Resolve-ImageIndex {
     }
 }
 
-# Oscdimg Path
+# Resolve Oscdimg from installed Windows ADK; retain the workspace copy/download as fallback.
+$script:OscdimgSelection = Resolve-PreferredOscdimgPath
 $Oscdimg = Join-Path -Path $script:WorkRoot -ChildPath 'Tools\oscdimg.exe'
-$installedOscdimg = Join-Path -Path ${env:ProgramFiles(x86)} -ChildPath 'Windows Kits\10\Assessment and Deployment Kit\Deployment Tools\amd64\Oscdimg\oscdimg.exe'
-if (Test-Path -LiteralPath $installedOscdimg) {
-    $Oscdimg = $installedOscdimg
+
+if ($script:OscdimgSelection) {
+    $Oscdimg = $script:OscdimgSelection.Path
+    Write-Host ("Selected OSCDIMG: {0} ({1})" -f $Oscdimg, $script:OscdimgSelection.Source) -ForegroundColor Cyan
+    Write-Log -msg ("Selected OSCDIMG: {0} | Version: {1} | Architecture: {2} | Source: {3}" -f $Oscdimg, $script:OscdimgSelection.Version, $script:OscdimgSelection.Architecture, $script:OscdimgSelection.Source)
+
+    foreach ($candidate in $script:OscdimgSelection.Candidates) {
+        Write-Log -msg ("Detected ADK OSCDIMG: {0} | Version: {1} | Architecture: {2}" -f $candidate.Path, $candidate.Version, $candidate.Architecture)
+    }
 }
+else {
+    Write-Log -msg "No installed ADK OSCDIMG executable found. Workspace download fallback will be used if required."
+}
+
 $OscdimgPath = Split-Path -Path $Oscdimg -Parent
 
 # Autounattend.xml Path
