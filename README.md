@@ -181,7 +181,7 @@ Choose an AppX mode when prompted:
 - **Interactive:** opens a checklist of applications actually found in the selected image. Checked applications are kept. Unchecking a known optional application schedules it for removal; unknown applications are kept unless explicitly unchecked. Protected catalog entries cannot be unchecked.
 - **CustomProfile:** loads a JSON keep profile. In interactive mode, the profile picker can be used; in automated mode, provide `-AppxProfilePath`.
 
-The interactive checklist can save the selection as a reusable JSON profile. Profiles use stable catalog IDs rather than package-version-specific `PackageName` values. `PackageName` remains an internal DISM identifier and is not used as the user-facing application name.
+The interactive checklist starts with the keep set from `Profiles/AppX/Recommended.json`; its **Recommended** button reapplies that same profile. Catalog entries describe known packages and matching aliases, while the profile alone defines which IDs are kept by default. The catalog's `Protected` flag remains a hard removal safeguard. The checklist can save the selection as a reusable JSON profile. Profiles use stable catalog IDs rather than package-version-specific `PackageName` values. `PackageName` remains an internal DISM identifier and is not used as the user-facing application name.
 
 Example custom profile:
 
@@ -200,7 +200,7 @@ Example custom profile:
 
 A custom profile with an empty `Keep` array is rejected unless it explicitly contains `"RemoveAllKnown": true`. The interactive profile saver sets this flag when the user explicitly chooses to keep no known applications. Unknown applications are preserved by default; they can be explicitly selected for removal in the interactive checklist and are then recorded by their `DisplayName` identity. Inventory records missing either `DisplayName` or `PackageName` are preserved.
 
-The catalog currently contains 54 entries: the 48 AppX removal candidates from the previous default list plus six optional apps that were previously commented out and are kept by the Recommended profile. Windows Security is marked `Protected` and cannot be removed through this workflow. Entries marked `DefaultKeep` are preselected in the interactive checklist. AI-related AppX packages are shown as managed by the separate AI option and are not independently removable through the AppX checklist.
+The AppX catalog contains metadata for known provisioned applications; it does not contain a default keep/remove setting. `Profiles/AppX/Recommended.json` is the source of the default keep set used both by Recommended mode and by the initial state and **Recommended** button in the interactive checklist. Windows Security is marked `Protected` and cannot be removed through this workflow. AI-related AppX packages are shown as managed by the separate AI option and are not independently removable through the AppX checklist.
 
 Windows Capabilities and low-level Windows Packages are intentionally managed separately. Each category has its own inventory, catalog, keep profiles, interactive selector, and removal workflow.
 
@@ -214,7 +214,7 @@ Choose a capability mode when prompted:
 - **Interactive:** opens a checklist of capabilities actually installed in the selected image. Checked entries are kept. Unchecking a known optional capability schedules it for removal; unknown capabilities are kept unless explicitly unchecked. Protected capabilities cannot be unchecked.
 - **CustomProfile:** loads a JSON keep profile. In interactive mode, the profile picker can be used; in automated mode, provide `-CapabilitiesProfilePath`.
 
-The interactive checklist can save a reusable JSON profile. Profiles use stable catalog IDs rather than version-specific capability names. The actual capability `Name` remains an internal servicing identifier and is passed to `Remove-WindowsCapability`.
+The interactive checklist starts with the keep set from `Profiles/Capabilities/Recommended.json`; its **Recommended** button reapplies that profile. The capability catalog contains metadata and matching patterns only; the Recommended profile defines which catalog IDs are kept by default. `Protected` remains a hard removal safeguard. The checklist can save a reusable JSON profile. Profiles use stable catalog IDs rather than version-specific capability names. The actual capability `Name` remains an internal servicing identifier and is passed to `Remove-WindowsCapability`.
 
 Example custom profile:
 
@@ -230,7 +230,7 @@ Example custom profile:
 
 A custom profile with an empty `Keep` array is rejected unless it explicitly contains `"RemoveAllKnown": true`. Unknown capabilities are preserved by default; they can be explicitly selected for removal in the interactive checklist and are then recorded by their exact capability name. Invalid or ambiguously matched inventory entries are also preserved.
 
-The catalog currently describes the optional capabilities selected by the previous pattern list. Windows Hello Face is marked `Protected` and cannot be removed through this workflow. Windows Packages are managed independently through `Data/WindowsPackageCatalog.json` and `Profiles/WindowsPackages/Recommended.json`.
+The capability catalog describes the known capability identities and matching patterns. It does not define default keep behavior; `Profiles/Capabilities/Recommended.json` is the source of the default keep set. Windows Hello Face is marked `Protected` and cannot be removed through this workflow. Windows Packages are managed independently through `Data/WindowsPackageCatalog.json` and `Profiles/WindowsPackages/Recommended.json`.
 
 
 ## Windows package profiles
@@ -239,7 +239,7 @@ Windows package removal is inventory-driven. After mounting the selected Windows
 
 Only package records whose `PackageState` is exactly `Installed` can enter the removal plan. Records in other states (including superseded, staged, install-pending, or uninstall-pending states), records with missing identifiers/state, unknown package identities, and ambiguous catalog matches are preserved. A logical catalog entry can contain multiple installed package records (for example, versions or architecture variants); the profile acts on the logical entry, while the actual `PackageName` values remain internal servicing identifiers.
 
-Windows package removal is disabled by default. Enable it with `-WindowsPackagesRemove yes`, then choose a mode:
+Windows package removal is disabled by default. Enable it with `-WindowsPackagesRemove yes`, then choose a mode. The package catalog contains metadata and matching patterns only; `Profiles/WindowsPackages/Recommended.json` defines the default keep set used by Recommended mode and by the interactive checklist's initial state and **Recommended** button:
 
 - **Recommended:** applies `Profiles/WindowsPackages/Recommended.json`. It removes the known optional packages from the previous package list, while preserving Windows Hello Face and all unknown or non-Installed records.
 - **Interactive:** opens a checklist of known optional package groups actually present in the image. Checked groups are kept; unchecked groups are scheduled for removal. Protected groups cannot be unchecked. The selector can save a reusable JSON profile.
@@ -260,7 +260,7 @@ Example custom profile:
 
 A custom profile with an empty `Keep` array is rejected unless it explicitly contains `"RemoveAllKnown": true`. The interactive profile saver sets this flag when the user explicitly chooses to keep no known package groups. Unknown and ambiguous package records are never implicitly removed by these profiles. The package workflow shows an inventory summary and a removal preview before confirmation, reports each result as it completes, and includes the actual DISM failure message for unsuccessful package records.
 
-The initial catalog carries forward the package families previously targeted by the legacy patterns: Internet Explorer, language handwriting/OCR/speech/text-to-speech, legacy Media Player, Steps Recorder, Math Input Panel, extended wallpaper content, and WordPad. Windows Hello Face is included as a protected catalog entry because the old script explicitly warned that removing it could break Windows Hello.
+The catalog carries forward the package families previously targeted by the legacy patterns: Internet Explorer, language handwriting/OCR/speech/text-to-speech, legacy Media Player, Steps Recorder, Math Input Panel, extended wallpaper content, and WordPad. Windows Hello Face is included as a protected catalog entry because the old script explicitly warned that removing it could break Windows Hello. The catalog contains no keep/remove defaults.
 
 ## ISO creation
 
