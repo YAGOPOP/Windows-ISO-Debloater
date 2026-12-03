@@ -1036,6 +1036,40 @@ function Resolve-AppxDataFile {
     throw "AppX data file '$RelativePath' was not found locally and could not be downloaded."
 }
 
+
+
+# Recommended profiles, not catalogs, define the default keep selection.
+# Catalogs contain package metadata and hard protection rules only.
+function Import-RecommendedKeepProfile {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][string]$ProfileType,
+        [Parameter(Mandatory = $true)][hashtable]$CatalogById
+    )
+
+    $profile = Get-Content -LiteralPath $Path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+    if ($profile.SchemaVersion -ne 1 -or $null -eq $profile.PSObject.Properties["Keep"]) {
+        throw "$ProfileType Recommended profile '$Path' must use SchemaVersion 1 and contain a Keep array."
+    }
+
+    $keepLookup = @{}
+    foreach ($profileId in @($profile.Keep)) {
+        $id = [string]$profileId
+        if ([string]::IsNullOrWhiteSpace($id)) { continue }
+        if (-not $CatalogById.ContainsKey($id)) {
+            throw "$ProfileType Recommended profile '$Path' contains unknown catalog ID '$id'."
+        }
+        $keepLookup[$id] = $true
+    }
+
+    return [PSCustomObject]@{
+        Path = $Path
+        Profile = $profile
+        KeepLookup = $keepLookup
+    }
+}
+
 function Resolve-AppxMode {
     [CmdletBinding()]
     param([string]$RequestedMode, [string]$ProfilePath)
