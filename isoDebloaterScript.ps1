@@ -1320,6 +1320,9 @@ function Invoke-AppxRemovalWorkflow {
             }
         }
 
+        $recommendedProfilePath = Resolve-AppxDataFile -RelativePath "Profiles/AppX/Recommended.json"
+        $recommendedProfileData = Import-RecommendedKeepProfile -Path $recommendedProfilePath -ProfileType "AppX" -CatalogById $catalogById
+
         # AI provisioned packages are handled by the dedicated AIRemove option later.
         # Show them in the AppX inventory, but do not offer a conflicting removal choice here.
         $aiManagedPatterns = @(
@@ -1407,7 +1410,7 @@ function Invoke-AppxRemovalWorkflow {
 
         if ($mode -eq "Interactive") {
             $selectionItems = @($groups.Values | Sort-Object Category, Name)
-            $selection = Show-AppxSelectionDialog -Items $selectionItems
+            $selection = Show-AppxSelectionDialog -Items $selectionItems -RecommendedKeepLookup $recommendedProfileData.KeepLookup
             if ($null -eq $selection) {
                 Write-Host "  AppX selection cancelled; no AppX packages were removed." -ForegroundColor Yellow
                 Write-Log -msg "Interactive AppX selection cancelled."
@@ -1423,7 +1426,7 @@ function Invoke-AppxRemovalWorkflow {
         }
         else {
             if ($mode -eq "Recommended") {
-                $profilePath = Resolve-AppxDataFile -RelativePath "Profiles/AppX/Recommended.json"
+                $profilePath = $recommendedProfileData.Path
             }
             elseif ($mode -eq "CustomProfile") {
                 $profilePath = $AppxProfilePath
@@ -1440,7 +1443,7 @@ function Invoke-AppxRemovalWorkflow {
             }
             else { throw "Unsupported AppX mode '$mode'." }
 
-            $profile = Get-Content -LiteralPath $profilePath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+            $profile = if ($mode -eq "Recommended") { $recommendedProfileData.Profile } else { Get-Content -LiteralPath $profilePath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop }
             if ($profile.SchemaVersion -ne 1 -or $null -eq $profile.PSObject.Properties["Keep"]) {
                 throw "AppX profile '$profilePath' must use SchemaVersion 1 and contain a Keep array."
             }
@@ -2082,6 +2085,9 @@ function Invoke-WindowsPackageRemovalWorkflow {
             $catalogById[$id] = $catalogItem
         }
 
+        $recommendedProfilePath = Resolve-WindowsPackageDataFile -RelativePath "Profiles/WindowsPackages/Recommended.json"
+        $recommendedProfileData = Import-RecommendedKeepProfile -Path $recommendedProfilePath -ProfileType "Windows package" -CatalogById $catalogById
+
         $groups = @{}
         $unknownInstalled = 0
         $invalidRecords = 0
@@ -2173,7 +2179,7 @@ function Invoke-WindowsPackageRemovalWorkflow {
 
         if ($mode -eq "Interactive") {
             $selectionItems = @($groups.Values | Sort-Object Category, Name)
-            $selection = Show-WindowsPackageSelectionDialog -Items $selectionItems
+            $selection = Show-WindowsPackageSelectionDialog -Items $selectionItems -RecommendedKeepLookup $recommendedProfileData.KeepLookup
             if ($null -eq $selection) {
                 Write-Host "  Windows package selection cancelled; no packages were removed." -ForegroundColor Yellow
                 Write-Log -msg "Interactive Windows package selection cancelled."
@@ -2188,7 +2194,7 @@ function Invoke-WindowsPackageRemovalWorkflow {
         }
         else {
             if ($mode -eq "Recommended") {
-                $profilePath = Resolve-WindowsPackageDataFile -RelativePath "Profiles/WindowsPackages/Recommended.json"
+                $profilePath = $recommendedProfileData.Path
             }
             elseif ($mode -eq "CustomProfile") {
                 $profilePath = $WindowsPackagesProfilePath
@@ -2207,7 +2213,7 @@ function Invoke-WindowsPackageRemovalWorkflow {
                 throw "Unsupported Windows package mode '$mode'."
             }
 
-            $profile = Get-Content -LiteralPath $profilePath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+            $profile = if ($mode -eq "Recommended") { $recommendedProfileData.Profile } else { Get-Content -LiteralPath $profilePath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop }
             if ($profile.SchemaVersion -ne 1 -or $null -eq $profile.PSObject.Properties["Keep"]) {
                 throw "Windows package profile '$profilePath' must use SchemaVersion 1 and contain a Keep array."
             }
@@ -2365,6 +2371,9 @@ function Invoke-CapabilityRemovalWorkflow {
             $catalogById[$id] = $catalogItem
         }
 
+        $recommendedProfilePath = Resolve-CapabilityDataFile -RelativePath "Profiles/Capabilities/Recommended.json"
+        $recommendedProfileData = Import-RecommendedKeepProfile -Path $recommendedProfilePath -ProfileType "Windows capability" -CatalogById $catalogById
+
         $groups = @{}
         $invalidRecords = 0
         $ambiguousRecords = 0
@@ -2449,7 +2458,7 @@ function Invoke-CapabilityRemovalWorkflow {
 
         if ($mode -eq "Interactive") {
             $selectionItems = @($groups.Values | Sort-Object Category, Name)
-            $selection = Show-CapabilitiesSelectionDialog -Items $selectionItems
+            $selection = Show-CapabilitiesSelectionDialog -Items $selectionItems -RecommendedKeepLookup $recommendedProfileData.KeepLookup
             if ($null -eq $selection) {
                 Write-Host "  Capability selection cancelled; no capabilities were removed." -ForegroundColor Yellow
                 Write-Log -msg "Interactive capability selection cancelled."
@@ -2465,7 +2474,7 @@ function Invoke-CapabilityRemovalWorkflow {
         }
         else {
             if ($mode -eq "Recommended") {
-                $profilePath = Resolve-CapabilityDataFile -RelativePath "Profiles/Capabilities/Recommended.json"
+                $profilePath = $recommendedProfileData.Path
             }
             elseif ($mode -eq "CustomProfile") {
                 $profilePath = $CapabilitiesProfilePath
@@ -2482,7 +2491,7 @@ function Invoke-CapabilityRemovalWorkflow {
             }
             else { throw "Unsupported capabilities mode '$mode'." }
 
-            $profile = Get-Content -LiteralPath $profilePath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+            $profile = if ($mode -eq "Recommended") { $recommendedProfileData.Profile } else { Get-Content -LiteralPath $profilePath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop }
             if ($profile.SchemaVersion -ne 1 -or $null -eq $profile.PSObject.Properties["Keep"]) {
                 throw "Capability profile '$profilePath' must use SchemaVersion 1 and contain a Keep array."
             }
