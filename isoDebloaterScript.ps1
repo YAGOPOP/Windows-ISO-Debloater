@@ -432,6 +432,38 @@ function Mount-WindowsImageWithOption {
     }
 }
 
+# Fail closed if any image is already registered with DISM.
+# This is checked at startup and again immediately before each WIM mount.
+function Assert-NoRegisteredDismMounts {
+    [CmdletBinding()]
+    param()
+
+    $dismOutput = & $script:NativeDismPath /Get-MountedImageInfo /English 2>&1
+    $dismExitCode = $LASTEXITCODE
+    $dismText = $dismOutput | Out-String
+
+    if ($dismExitCode -ne 0) {
+        throw "Unable to query DISM mount state. Exit code: $dismExitCode. Manual inspection is required."
+    }
+
+    $mountMatches = [regex]::Matches(
+        $dismText,
+        '(?m)^\s*Mount Dir\s*:\s*(?<MountDir>[^\r\n]+)'
+    )
+
+    if ($mountMatches.Count -gt 0) {
+        foreach ($match in $mountMatches) {
+            Write-Host "An existing DISM mount was detected: $($match.Groups['MountDir'].Value.Trim())" -ForegroundColor Red
+        }
+        throw "A DISM image mount already exists. The script refuses to continue; resolve all mounts manually."
+    }
+
+    if ($dismText -notmatch '(?i)No mounted images') {
+        throw "Unable to interpret DISM mount information. The script refuses to continue; manual inspection is required."
+    }
+}
+
+
 # Confirmation Function
 function Get-Confirmation {
     param([string]$Question, [bool]$DefaultValue = $true, [string]$Description = "")
@@ -819,18 +851,32 @@ catch {
 }
 
 # Mounting ISO File
-$mountResult = Mount-DiskImage -ImagePath "$isoFilePath" -PassThru
-if ($mountResult) {
-    $sourceDriveLetter = ($mountResult | Get-Volume).DriveLetter
-    if ($sourceDriveLetter) {
-        Write-Log -msg "Mounted ISO file to drive: $sourceDriveLetter`:"
+try {
+    $mountResult = Mount-DiskImage -ImagePath "$isoFilePath" -PassThru -ErrorAction Stop
+    if (-not $mountResult) {
+        throw "Mount-DiskImage did not return a mounted ISO."
     }
+
+    $sourceDriveLetter = ($mountResult | Get-Volume -ErrorAction Stop).DriveLetter
+    if (-not $sourceDriveLetter) {
+        throw "The mounted ISO has no accessible drive letter."
+    }
+
+    Write-Log -msg "Mounted ISO file to drive $sourceDriveLetter"
 }
-else {
-    Write-Host "Failed to mount the ISO file." -ForegroundColor Red
-    Write-Log -msg "Failed to mount the ISO file."
+catch {
+    Write-Host "Failed to mount the ISO file: $($_.Exception.Message)" -ForegroundColor Red
+    Write-Log -msg "Failed to mount the ISO file: $($_.Exception.Message)"
+
+    try {
+        Remove-TempFiles
+    }
+    catch {
+        Write-Log -msg "Temporary workspace or mount directory was preserved after ISO mount failure: $_"
+    }
+
     Pause
-    Exit
+    Exit 1
 }
 
 $sourceDrive = "${sourceDriveLetter}:\"
@@ -868,7 +914,23 @@ try {
         Get-ChildItem -Path $destinationPath -Recurse | ForEach-Object { $_.Attributes = $_.Attributes -band (-bnot [System.IO.FileAttributes]::ReadOnly) } | Out-Null
     }
     else { throw "Robocopy failed: $robocopyExitCode" }
-} catch { Write-Log -msg "Copy failed: $($_.Exception.Message)"; throw }
+} catch {
+    Write-Log -msg "Copy failed: $($_.Exception.Message)"
+    try {
+        Dismount-DiskImage -ImagePath $isoFilePath -ErrorAction Stop | Out-Null
+    }
+    catch {
+        Write-Log -msg "Failed to dismount source ISO after copy failure: $_"
+    }
+    try {
+        Remove-TempFiles
+    }
+    catch {
+        Write-Log -msg "Temporary workspace or mount directory was preserved after copy failure: $_"
+    }
+    Pause
+    Exit 1
+}
 
 try { Dismount-DiskImage -ImagePath $isoFilePath -EA Stop | Out-Null}
 catch { Write-Log -msg "Dismount failed: $($_.Exception.Message)" }
@@ -911,21 +973,26 @@ if (-not (Test-Path $installWimPath)) {
             # Remove the ESD file after conversion
             Remove-Item $installEsdPath -Force
             # Mount the converted WIM with SourceIndex 1
+            Assert-NoRegisteredDismMounts
             Mount-WindowsImageWithOption -ImagePath $installWimPath -Index 1 -Path $installMountDir -Optimize $DoOptimizeMount
             $sourceIndex = 1  # After conversion, the new WIM will have only one image
         }
         catch {
             Write-Host "Failed to convert or mount the ESD image: $_" -ForegroundColor Red
             Write-Log -msg "Failed to mount image: $_"
+            try { Dismount-DiskImage -ImagePath $isoFilePath -ErrorAction Stop | Out-Null } catch { Write-Log -msg "Failed to dismount source ISO: $_" }
+            try { Remove-TempFiles } catch { Write-Log -msg "Temporary workspace or mount directory was preserved: $_" }
             Pause
-            Exit
+            Exit 1
         }
     }
     else {
         Write-Host "Neither install.wim nor install.esd found. Make sure to mount the correct ISO" -ForegroundColor Red
         Write-Log -msg "Neither install.wim nor install.esd found"
+        try { Dismount-DiskImage -ImagePath $isoFilePath -ErrorAction Stop | Out-Null } catch { Write-Log -msg "Failed to dismount source ISO: $_" }
+        try { Remove-TempFiles } catch { Write-Log -msg "Temporary workspace or mount directory was preserved: $_" }
         Pause
-        Exit
+        Exit 1
     }
 }
 else {
@@ -949,6 +1016,7 @@ else {
         Write-Host "`nMounting image: " -NoNewline -ForegroundColor Cyan; Write-Host "$sourceIndex. $($selectedImage.ImageName)"
         Write-Log -msg "Mounting image: $sourceIndex. $($selectedImage.ImageName)"
 
+        Assert-NoRegisteredDismMounts
         Mount-WindowsImageWithOption -ImagePath $installWimPath -Index $sourceIndex -Path $installMountDir -Optimize $DoOptimizeMount
     }
     catch {
@@ -3363,11 +3431,13 @@ if ($bootServicingRequested) {
             throw "The dedicated boot.wim mount directory is missing: '$bootMountDir'."
         }
 
+        Assert-NoRegisteredDismMounts
         $remainingMountFiles = @(Get-ChildItem -LiteralPath $bootMountDir -Force -ErrorAction Stop)
         if ($remainingMountFiles.Count -gt 0) {
             throw "'$bootMountDir' is not empty after install.wim was unmounted. Manual inspection is required."
         }
 
+        Assert-NoRegisteredDismMounts
         Mount-WindowsImageWithOption -ImagePath $bootWimPath -Index 2 -Path $bootMountDir -Optimize $DoOptimizeMount
         $bootImageMounted = $true
 
