@@ -2885,9 +2885,42 @@ if ($buildNumber -ge 22000) {
             reg add "HKLM\zSOFTWARE\Policies\Microsoft\Edge" /v "ShareBrowsingHistoryWithCopilotSearchAllowed" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
             # Disable AI in Search
             reg add "HKLM\zSOFTWARE\Policies\Microsoft\Windows\WindowsAI" /v "DisableClickToDo" /t REG_DWORD /d "1" /f 2>&1 | Write-Log
-            # Disable WSAIFabricSvc Service on first logon
-            reg add "HKLM\zSOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce" /v "DisableWSAIFabricSvc" /t REG_SZ /d 'reg add "HKLM\SYSTEM\CurrentControlSet\Services\WSAIFabricSvc" /v "Start" /t REG_DWORD /d "4" /f' 2>&1 | Write-Log
-            reg add "HKLM\zSOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce" /v "StopWSAIFabricSvc" /t REG_SZ /d "net stop WSAIFabricSvc" 2>&1 | Write-Log
+            # Disable WSAIFabricSvc directly in the offline SYSTEM hive.
+            # Apply this to every stored control set so LastKnownGood cannot re-enable it.
+            $offlineSystemRoot = 'Registry::HKEY_LOCAL_MACHINE\zSYSTEM'
+            $offlineControlSets = @(Get-ChildItem -LiteralPath $offlineSystemRoot -ErrorAction Stop |
+                Where-Object { $_.PSChildName -match '^ControlSet\d{3}$' })
+
+            if ($offlineControlSets.Count -eq 0) {
+                throw "No ControlSet### keys were found in the offline SYSTEM hive."
+            }
+
+            $wsaifabricControlSets = @(
+                foreach ($controlSet in $offlineControlSets) {
+                    $serviceKeyPath = Join-Path -Path $controlSet.PSPath -ChildPath 'Services\WSAIFabricSvc'
+                    if (Test-Path -LiteralPath $serviceKeyPath) {
+                        $controlSet.PSChildName
+                    }
+                }
+            )
+
+            if ($wsaifabricControlSets.Count -eq 0) {
+                Write-Log -msg "WSAIFabricSvc was not present in the offline SYSTEM hive; no service change was needed."
+            }
+            else {
+                foreach ($controlSetName in $wsaifabricControlSets) {
+                    $serviceKey = "HKLM\zSYSTEM\$controlSetName\Services\WSAIFabricSvc"
+                    $regOutput = & reg.exe add $serviceKey /v Start /t REG_DWORD /d 4 /f 2>&1
+                    $regExitCode = $LASTEXITCODE
+                    $regOutput | Write-Log
+
+                    if ($regExitCode -ne 0) {
+                        throw "Failed to disable WSAIFabricSvc in $controlSetName (reg.exe exit code $regExitCode)."
+                    }
+
+                    Write-Log -msg "Disabled WSAIFabricSvc in offline SYSTEM hive: $controlSetName"
+                }
+            }
             # Hide AI components from Settings
             reg add "HKLM\zSOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v "SettingsPageVisibility" /t REG_SZ /d "hide:aicomponents" /f 2>&1 | Write-Log
             # Disable AI from Explorer
