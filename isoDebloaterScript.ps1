@@ -3326,7 +3326,7 @@ try {
 }
 catch {
     Write-Host "`n`nFailed to Unmount the Image. Check Logs for more info." -ForegroundColor Red
-    Write-Host "Close all the Folders opened in the mountdir to complete the Script."
+    Write-Host "Close any File Explorer windows or processes accessing C:\WIDmnt before manual recovery."
     Write-Host "Run the following code in Powershell(as admin) to unmount the broken image: "
     Write-Host "Dismount-WindowsImage -Path $installMountDir -Discard" -ForegroundColor Yellow
     Write-Log -msg "Failed to unmount image: $_"
@@ -3456,7 +3456,6 @@ if ($bootServicingRequested) {
             throw "'$bootMountDir' is not empty after install.wim was unmounted. Manual inspection is required."
         }
 
-        Assert-NoRegisteredDismMounts
         Mount-WindowsImageWithOption -ImagePath $bootWimPath -Index 2 -Path $bootMountDir -Optimize $DoOptimizeMount
         $bootImageMounted = $true
 
