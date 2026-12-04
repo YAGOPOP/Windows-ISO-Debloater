@@ -869,6 +869,13 @@ catch {
     Write-Log -msg "Failed to mount the ISO file: $($_.Exception.Message)"
 
     try {
+        Dismount-DiskImage -ImagePath $isoFilePath -ErrorAction Stop | Out-Null
+    }
+    catch {
+        Write-Log -msg "Failed to dismount source ISO after ISO mount failure: $_"
+    }
+
+    try {
         Remove-TempFiles
     }
     catch {
@@ -1022,8 +1029,14 @@ else {
     catch {
         Write-Host "Failed to mount the image: $_" -ForegroundColor Red
         Write-Log -msg "Failed to mount image: $_"
+        try {
+            Remove-TempFiles
+        }
+        catch {
+            Write-Log -msg "Temporary workspace or mount directory was preserved after install.wim mount failure: $_"
+        }
         Pause
-        Exit
+        Exit 1
     }
 }
 
@@ -3317,8 +3330,14 @@ catch {
     Write-Host "Run the following code in Powershell(as admin) to unmount the broken image: "
     Write-Host "Dismount-WindowsImage -Path $installMountDir -Discard" -ForegroundColor Yellow
     Write-Log -msg "Failed to unmount image: $_"
+    try {
+        Remove-TempFiles
+    }
+    catch {
+        Write-Log -msg "Temporary workspace or mount directory was preserved after install.wim unmount failure: $_"
+    }
     Pause
-    Exit
+    Exit 1
 }
 
 Write-Log -msg "Exporting image"
