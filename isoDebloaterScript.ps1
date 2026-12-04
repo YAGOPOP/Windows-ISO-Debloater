@@ -154,6 +154,7 @@ if ([string]::IsNullOrWhiteSpace($scriptDirectory)) { $scriptDirectory = (Get-Lo
 # Temporary workspace and logs
 $script:WIDRoot = Join-Path -Path $env:TEMP -ChildPath 'WID'
 $script:WorkRoot = Join-Path -Path $script:WIDRoot -ChildPath 'Work'
+$script:ImageMountRoot = 'C:\WIDmnt'
 $script:LogRoot = Join-Path -Path $script:WIDRoot -ChildPath 'Logs'
 
 New-Item -ItemType Directory -Path $script:LogRoot -Force -ErrorAction Stop |
@@ -236,143 +237,94 @@ function Initialize-WorkDirectory {
     [CmdletBinding()]
     param()
 
-    Write-Host "`nChecking DISM mount state..." -ForegroundColor Cyan
+    Write-Host "Checking DISM mount state..." -ForegroundColor Cyan
     Write-Log -msg "Checking DISM mount state"
 
-    # Query all registered mounted images
+    # This workflow requires an entirely clean DISM mount state. Do not
+    # attempt to repair, reuse, or clean up mounts created by another process.
     $dismOutput = & $script:NativeDismPath /Get-MountedImageInfo /English 2>&1
     $dismExitCode = $LASTEXITCODE
     $dismText = $dismOutput | Out-String
 
     if ($dismExitCode -ne 0) {
-        throw "Unable to query DISM mount state. Exit code: $dismExitCode"
+        throw "Unable to query DISM mount state. Exit code: $dismExitCode. Manual inspection is required."
     }
 
-    Write-Log -msg "DISM mounted image information:`n$dismText"
+    Write-Log -msg ("DISM mounted image information: " + $dismText)
 
-    # Parse mounted image records
     $mountRecords = @()
-
-    $dism_result_matches = [regex]::Matches(
+    $mountMatches = [regex]::Matches(
         $dismText,
         '(?ms)^\s*Mount Dir\s*:\s*(?<MountDir>[^\r\n]+)(?<Details>.*?)(?=^\s*Mount Dir\s*:|\z)'
     )
 
-    foreach ($match in $dism_result_matches) {
+    foreach ($match in $mountMatches) {
         $details = $match.Groups['Details'].Value
-
-        $statusMatch = [regex]::Match(
-            $details,
-            '(?im)^\s*Status\s*:\s*(?<Status>[^\r\n]+)'
-        )
-
-        $imageMatch = [regex]::Match(
-            $details,
-            '(?im)^\s*Image File\s*:\s*(?<ImageFile>[^\r\n]+)'
-        )
-
-        $indexMatch = [regex]::Match(
-            $details,
-            '(?im)^\s*Image Index\s*:\s*(?<ImageIndex>[^\r\n]+)'
-        )
+        $statusMatch = [regex]::Match($details, '(?im)^\s*Status\s*:\s*(?<Status>[^\r\n]+)')
+        $imageMatch = [regex]::Match($details, '(?im)^\s*Image File\s*:\s*(?<ImageFile>[^\r\n]+)')
+        $indexMatch = [regex]::Match($details, '(?im)^\s*Image Index\s*:\s*(?<ImageIndex>[^\r\n]+)')
 
         if (-not $statusMatch.Success) {
-            throw "Unable to determine mount status for: $($match.Groups['MountDir'].Value.Trim())"
+            throw "Unable to determine DISM mount status for '$($match.Groups['MountDir'].Value.Trim())'. Manual inspection is required."
         }
 
         $mountRecords += [PSCustomObject]@{
             MountPath = $match.Groups['MountDir'].Value.Trim()
-            ImagePath = if ($imageMatch.Success) {
-                $imageMatch.Groups['ImageFile'].Value.Trim()
-            } else { "Unknown" }
-            ImageIndex = if ($indexMatch.Success) {
-                $indexMatch.Groups['ImageIndex'].Value.Trim()
-            } else { "Unknown" }
+            ImagePath = if ($imageMatch.Success) { $imageMatch.Groups['ImageFile'].Value.Trim() } else { "Unknown" }
+            ImageIndex = if ($indexMatch.Success) { $indexMatch.Groups['ImageIndex'].Value.Trim() } else { "Unknown" }
             Status = $statusMatch.Groups['Status'].Value.Trim()
         }
     }
 
-    # Make sure the output was parsed correctly
-    if ($mountRecords.Count -eq 0) {
-        if ($dismText -notmatch '(?i)No mounted images') {
-            throw "Unable to interpret DISM mounted image information. Aborting for safety."
-        }
+    if ($mountRecords.Count -eq 0 -and $dismText -notmatch '(?i)No mounted images') {
+        throw "Unable to interpret DISM mounted image information. Manual inspection is required."
     }
 
-    # Normalize workspace path
-    $workRoot = [System.IO.Path]::GetFullPath(
-        $script:WorkRoot
-    ).TrimEnd('\')
-
-    # Check all registered mounts
-    foreach ($mount in $mountRecords) {
-
-        $mountPath = [System.IO.Path]::GetFullPath(
-            $mount.MountPath
-        ).TrimEnd('\')
-
-        # Check whether the mount belongs to WID
-        $isWIDMount = (
-            $mountPath.Equals(
-                $workRoot,
-                [System.StringComparison]::OrdinalIgnoreCase
-            ) -or
-            $mountPath.StartsWith(
-                "$workRoot\",
-                [System.StringComparison]::OrdinalIgnoreCase
-            )
-        )
-
-        if ($isWIDMount) {
-            Write-Host "`nWID workspace contains a registered mounted image!" -ForegroundColor Red
-            Write-Host "Mount path: $mountPath" -ForegroundColor Yellow
+    if ($mountRecords.Count -gt 0) {
+        foreach ($mount in $mountRecords) {
+            Write-Host "An existing DISM mount was detected. The script will not continue." -ForegroundColor Red
+            Write-Host "Mount path: $($mount.MountPath)" -ForegroundColor Yellow
             Write-Host "Image: $($mount.ImagePath)"
-            Write-Host "Status: $($mount.Status)"
-
-            throw "Previous WID workspace contains a mounted image. Manual recovery is required."
-        }
-
-        # Check mount status globally
-        if ($mount.Status -notmatch '^(?i:OK)$') {
-            Write-Host "`nProblematic DISM mount detected!" -ForegroundColor Red
-            Write-Host "Mount path: $mountPath" -ForegroundColor Yellow
-            Write-Host "Image: $($mount.ImagePath)"
+            Write-Host "Index: $($mount.ImageIndex)"
             Write-Host "Status: $($mount.Status)" -ForegroundColor Red
-
-            throw "DISM reports a problematic mounted image. Resolve it before continuing."
+            Write-Log -msg "Refusing to start because a DISM mount already exists: $($mount.MountPath) | Image: $($mount.ImagePath) | Index: $($mount.ImageIndex) | Status: $($mount.Status)"
         }
-
-        Write-Log -msg "Existing healthy mount: $mountPath ($($mount.Status))"
+        throw "One or more DISM mounts already exist. Resolve them manually before running this script."
     }
 
-    Write-Host "DISM mount state: OK" -ForegroundColor Green
+    # Never reuse or delete a pre-existing C:\WIDmnt directory. Its contents
+    # may belong to a stale or unrelated servicing operation.
+    if (Test-Path -LiteralPath $script:ImageMountRoot) {
+        $mountRootItem = Get-Item -LiteralPath $script:ImageMountRoot -Force -ErrorAction Stop
+        if ($mountRootItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+            throw "'$script:ImageMountRoot' is a reparse point. Manual inspection is required."
+        }
+        throw "'$script:ImageMountRoot' already exists. Inspect it and remove it manually before running this script."
+    }
 
-    # Check existing workspace
+    $workRoot = [System.IO.Path]::GetFullPath($script:WorkRoot).TrimEnd('\')
+
     if (Test-Path -LiteralPath $workRoot) {
-
-        Write-Host "`nExisting WID workspace found." -ForegroundColor Yellow
-        Write-Log -msg "Existing workspace found: $workRoot"
+        Write-Host "Existing WID temporary workspace found." -ForegroundColor Yellow
+        Write-Log -msg "Existing temporary workspace found: $workRoot"
 
         $workspaceItem = Get-Item -LiteralPath $workRoot -Force -ErrorAction Stop
-
-        # Do not operate through a directory junction or symbolic link
         if ($workspaceItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
-            throw "WID workspace is a reparse point. Refusing to modify it."
+            throw "WID temporary workspace is a reparse point. Refusing to modify it."
         }
 
         Write-Host "Removing previous temporary files..." -ForegroundColor Yellow
-
         Remove-Item -LiteralPath $workRoot -Recurse -Force -ErrorAction Stop
-
-        Write-Log -msg "Previous workspace removed"
+        Write-Log -msg "Previous temporary workspace removed"
     }
 
-    # Create clean workspace
-    New-Item -ItemType Directory -Path $workRoot -Force -ErrorAction Stop |
-        Out-Null
+    New-Item -ItemType Directory -Path $workRoot -ErrorAction Stop | Out-Null
+    New-Item -ItemType Directory -Path $script:ImageMountRoot -ErrorAction Stop | Out-Null
 
-    Write-Host "Workspace initialized: $workRoot" -ForegroundColor Green
-    Write-Log -msg "Workspace initialized: $workRoot"
+    Write-Host "Temporary workspace initialized: $workRoot" -ForegroundColor Green
+    Write-Host "Physical image mount directory initialized: $script:ImageMountRoot" -ForegroundColor Green
+    Write-Log -msg "Temporary workspace initialized: $workRoot"
+    Write-Log -msg "Physical image mount directory initialized: $script:ImageMountRoot"
 }
 
 
@@ -510,12 +462,12 @@ function Get-ParameterValue {
     return Get-Confirmation -Question $Question -DefaultValue $DefaultValue -Description $Description
 }
 
-# Refuse to remove the workspace while DISM still has an image mounted inside it.
-function Assert-NoMountedImagesInWorkDirectory {
+# Refuse to remove C:\WIDmnt while DISM still has an image mounted there.
+function Assert-NoMountedImagesInImageMountRoot {
     [CmdletBinding()]
     param()
 
-    if (-not (Test-Path -LiteralPath $script:WorkRoot)) {
+    if (-not (Test-Path -LiteralPath $script:ImageMountRoot)) {
         return
     }
 
@@ -524,7 +476,7 @@ function Assert-NoMountedImagesInWorkDirectory {
     $dismText = $dismOutput | Out-String
 
     if ($dismExitCode -ne 0) {
-        throw "Unable to verify DISM mounts before workspace cleanup. Exit code: $dismExitCode"
+        throw "Unable to verify DISM mounts before removing '$script:ImageMountRoot'. Manual recovery is required."
     }
 
     $mountMatches = [regex]::Matches(
@@ -532,47 +484,57 @@ function Assert-NoMountedImagesInWorkDirectory {
         '(?m)^\s*Mount Dir\s*:\s*(?<MountDir>[^\r\n]+)'
     )
 
-    if ($mountMatches.Count -eq 0) {
-        if ($dismText -match '(?i)No mounted images') {
-            return
-        }
-
-        throw "Unable to interpret DISM mount information. Workspace cleanup was cancelled."
+    if ($mountMatches.Count -eq 0 -and $dismText -notmatch '(?i)No mounted images') {
+        throw "Unable to interpret DISM mount information. '$script:ImageMountRoot' was preserved."
     }
 
-    $workRoot = [System.IO.Path]::GetFullPath($script:WorkRoot).TrimEnd('\')
+    $mountRoot = [System.IO.Path]::GetFullPath($script:ImageMountRoot).TrimEnd('\')
 
     foreach ($match in $mountMatches) {
         $rawMountPath = $match.Groups['MountDir'].Value.Trim()
-
         if ([string]::IsNullOrWhiteSpace($rawMountPath)) {
-            throw "DISM returned an empty mount path. Workspace cleanup was cancelled."
+            throw "DISM returned an empty mount path. '$script:ImageMountRoot' was preserved."
         }
 
         try {
             $mountPath = [System.IO.Path]::GetFullPath($rawMountPath).TrimEnd('\')
         }
         catch {
-            throw "Unable to normalize DISM mount path '$rawMountPath'. Workspace cleanup was cancelled."
+            throw "Unable to normalize DISM mount path '$rawMountPath'. '$script:ImageMountRoot' was preserved."
         }
 
-        $isInsideWorkRoot = (
-            $mountPath.Equals($workRoot, [System.StringComparison]::OrdinalIgnoreCase) -or
-            $mountPath.StartsWith("$workRoot\", [System.StringComparison]::OrdinalIgnoreCase)
+        $isInsideImageMountRoot = (
+            $mountPath.Equals($mountRoot, [System.StringComparison]::OrdinalIgnoreCase) -or
+            $mountPath.StartsWith("$mountRoot\", [System.StringComparison]::OrdinalIgnoreCase)
         )
 
-        if ($isInsideWorkRoot) {
-            throw "A DISM image is still registered under the WID work directory: '$mountPath'. The directory was preserved."
+        if ($isInsideImageMountRoot) {
+            throw "A DISM image is still registered under '$script:ImageMountRoot' at '$mountPath'. The directory was preserved for manual recovery."
         }
     }
 }
 
 # Cleanup Function
 function Remove-TempFiles {
-    # Remove temporary workspace only after confirming it contains no registered DISM mounts.
-    if (Test-Path -LiteralPath $script:WorkRoot) {
-        Assert-NoMountedImagesInWorkDirectory
+    # Never remove the physical mount directory until DISM confirms it is unused.
+    if (Test-Path -LiteralPath $script:ImageMountRoot) {
+        $mountRootItem = Get-Item -LiteralPath $script:ImageMountRoot -Force -ErrorAction Stop
+        if ($mountRootItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+            throw "'$script:ImageMountRoot' became a reparse point. It was preserved for manual inspection."
+        }
 
+        Assert-NoMountedImagesInImageMountRoot
+
+        $remainingMountFiles = @(Get-ChildItem -LiteralPath $script:ImageMountRoot -Force -ErrorAction Stop)
+        if ($remainingMountFiles.Count -gt 0) {
+            throw "'$script:ImageMountRoot' is not empty after servicing. Its contents were preserved for manual inspection."
+        }
+
+        Remove-Item -LiteralPath $script:ImageMountRoot -Force -ErrorAction Stop
+        Write-Log -msg "Physical image mount directory removed: $script:ImageMountRoot"
+    }
+
+    if (Test-Path -LiteralPath $script:WorkRoot) {
         Remove-Item -LiteralPath $script:WorkRoot -Recurse -Force -ErrorAction Stop
         Write-Log -msg "Temporary workspace removed: $script:WorkRoot"
     }
@@ -582,6 +544,7 @@ function Remove-TempFiles {
     Add-Content $logFilePath -Value ("\n" + "="*50 + "\nTerminal Snapshot - $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')" + "\n" + "="*50 + "\n" + ($content -join "\n"))
     Remove-Item $transcript -Force -ErrorAction SilentlyContinue
 }
+
 
 # Function to check internet connection
 function Test-InternetConnection {
@@ -872,11 +835,15 @@ else {
 
 $sourceDrive = "${sourceDriveLetter}:\"
 $destinationPath = Join-Path -Path $script:WorkRoot -ChildPath 'winlite'
-$installMountDir = Join-Path -Path $script:WorkRoot -ChildPath 'mountdir\installWIM'
+$installMountDir = $script:ImageMountRoot
 
-# Create the mount directory before calling Mount-WindowsImage or DISM /Mount-Image.
-New-Item -ItemType Directory -Path $installMountDir -Force -ErrorAction Stop |
-    Out-Null
+# Initialize-WorkDirectory created this empty directory after validating DISM state.
+if (-not (Test-Path -LiteralPath $installMountDir -PathType Container)) {
+    throw "The dedicated image mount directory is missing: '$installMountDir'."
+}
+if (@(Get-ChildItem -LiteralPath $installMountDir -Force -ErrorAction Stop).Count -gt 0) {
+    throw "The dedicated image mount directory is not empty: '$installMountDir'. Manual inspection is required."
+}
 
 # Copy Files
 Write-Host "`nCopying files from " -NoNewline; Write-Host "`"$sourceDrive`"" -ForegroundColor Yellow -NoNewline; Write-Host " to " -NoNewline; Write-Host "`"$destinationPath`"" -ForegroundColor Yellow; Write-Log -msg "Copying files from $sourceDrive to $destinationPath"
@@ -3134,122 +3101,8 @@ Write-Host "[DONE]" -ForegroundColor Green
 
 # Scheduled tasks are left intact; do not edit the internal TaskCache database.
 
-# Optional Windows Setup hardware-check bypass.
-# This does not make unsupported hardware supported or change Microsoft's requirements.
-if ($DoTPMBypass) {
-    Write-Host "[INFO] Applying Windows Setup hardware-check bypass..." -ForegroundColor Cyan
-    Write-Host "  Windows may install on unsupported hardware; compatibility and update support are not guaranteed." -ForegroundColor Yellow
-    Write-Log -msg "Applying optional Windows Setup hardware-check bypass"
-
-    # LabConfig is the only compatibility override retained.
-    $labConfigValues = @(
-        "BypassTPMCheck",
-        "BypassSecureBootCheck",
-        "BypassStorageCheck",
-        "BypassCPUCheck",
-        "BypassRAMCheck"
-    )
-
-    $ProgressPreference = 'SilentlyContinue'
-    $bootWimPath = Join-Path $destinationPath "sources\boot.wim"
-    $bootMountDir = Join-Path -Path $script:WorkRoot -ChildPath 'mountdir\bootWIM'
-    $bootImageMounted = $false
-    $systemHiveLoaded = $false
-    $labConfigApplied = $false
-    $hiveUnloadSucceeded = $true
-    $bootUnmountSucceeded = $true
-
-    try {
-        New-Item -ItemType Directory -Path $bootMountDir -Force 2>&1 | Write-Log
-        Mount-WindowsImageWithOption -ImagePath $bootWimPath -Index 2 -Path $bootMountDir -Optimize $DoOptimizeMount
-        $bootImageMounted = $true
-
-        $regOutput = & reg.exe load HKLM\xSYSTEM "$bootMountDir\Windows\System32\config\SYSTEM" 2>&1
-        $regExitCode = $LASTEXITCODE
-        $regOutput | Write-Log
-        if ($regExitCode -ne 0) {
-            throw "Failed to load the boot.wim SYSTEM registry hive (exit code $regExitCode)."
-        }
-        $systemHiveLoaded = $true
-
-        foreach ($valueName in $labConfigValues) {
-            $regOutput = & reg.exe add "HKLM\xSYSTEM\Setup\LabConfig" /v $valueName /t REG_DWORD /d 1 /f 2>&1
-            $regExitCode = $LASTEXITCODE
-            $regOutput | Write-Log
-            if ($regExitCode -ne 0) {
-                throw "Failed to set LabConfig value '$valueName' (exit code $regExitCode)."
-            }
-        }
-
-        $labConfigApplied = $true
-    }
-    catch {
-        Write-Log -msg "Failed to apply Windows Setup hardware-check bypass: $_"
-    }
-    finally {
-        if ($systemHiveLoaded) {
-            $regOutput = & reg.exe unload HKLM\xSYSTEM 2>&1
-            $regExitCode = $LASTEXITCODE
-            $regOutput | Write-Log
-            if ($regExitCode -ne 0) {
-                $hiveUnloadSucceeded = $false
-                Write-Log -msg "Failed to unload boot.wim SYSTEM registry hive (exit code $regExitCode)."
-            }
-        }
-
-        if ($bootImageMounted -and $hiveUnloadSucceeded) {
-            try {
-                if ($labConfigApplied) {
-                    Invoke-DismFailsafe {Dismount-WindowsImage -Path $bootMountDir -Save} {& $script:NativeDismPath /unmount-image /mountdir:$bootMountDir /commit}
-                }
-                else {
-                    Invoke-DismFailsafe {Dismount-WindowsImage -Path $bootMountDir -Discard} {& $script:NativeDismPath /unmount-image /mountdir:$bootMountDir /discard}
-                }
-                $bootImageMounted = $false
-            }
-            catch {
-                $bootUnmountSucceeded = $false
-                Write-Log -msg "Failed to unmount boot.wim after the TPM bypass attempt: $_"
-            }
-        }
-
-        $ProgressPreference = 'Continue'
-    }
-
-    if (-not $labConfigApplied -or -not $hiveUnloadSucceeded -or -not $bootUnmountSucceeded -or $bootImageMounted) {
-        Write-Host "[ERROR] TPM bypass failed; ISO creation has been aborted." -ForegroundColor Red
-        Write-Log -msg "TPM bypass failed; aborting ISO creation."
-
-        # Discard the partially modified installation image rather than exporting an incomplete ISO.
-        try {
-            Invoke-DismFailsafe {Dismount-WindowsImage -Path $installMountDir -Discard} {& $script:NativeDismPath /unmount-image /mountdir:$installMountDir /discard}
-        }
-        catch {
-            Write-Log -msg "Failed to discard the installation image after TPM bypass failure: $_"
-        }
-
-        try {
-            Dismount-DiskImage -ImagePath $isoFilePath -ErrorAction Stop | Out-Null
-        }
-        catch {
-            Write-Log -msg "Failed to dismount the source ISO after TPM bypass failure: $_"
-        }
-
-        try {
-            Remove-TempFiles
-        }
-        catch {
-            Write-Log -msg "Workspace preserved after TPM bypass failure: $_"
-        }
-
-        Pause
-        Exit 1
-    }
-
-    Write-Host "[OK] Windows Setup hardware-check bypass applied" -ForegroundColor Green
-    Write-Log -msg "Windows Setup hardware-check bypass applied to boot.wim"
-}
-else {
+# boot.wim servicing is intentionally deferred until install.wim is fully committed and exported.
+if (-not $DoTPMBypass) {
     Write-Log -msg "Windows Setup hardware-check bypass skipped"
 }
 
@@ -3295,29 +3148,28 @@ reg unload HKLM\zSOFTWARE 2>&1 | Write-Log
 reg unload HKLM\zSYSTEM 2>&1 | Write-Log
 Write-Host ("[OK] Success") -ForegroundColor Green
 
-# Integrate Intel RST/VMD Drivers
+# Integrate Intel RST/VMD Drivers into install.wim first.
+# The same extracted source is retained for the later, separate boot.wim mount.
+$driverTempPath = $null
+$driverSourcePath = $null
+
 if ($DoDriverIntegrate) {
-    Write-Host ("`n[INFO] Integrating Intel RST/VMD Drivers...") -ForegroundColor Cyan
-    Write-Host ("  This may take some time") -ForegroundColor DarkGray
-    Write-Log -msg "Starting Intel RST/VMD driver integration"
+    Write-Host "Preparing Intel RST/VMD Drivers..." -ForegroundColor Cyan
+    Write-Host "Drivers will be added to install.wim now and boot.wim after install.wim is released." -ForegroundColor DarkGray
+    Write-Log -msg "Starting sequential Intel RST/VMD driver integration"
 
     $driverTempPath = Join-Path -Path $script:WorkRoot -ChildPath 'drivers'
     $driverZipPath = Join-Path -Path $driverTempPath -ChildPath 'drivers.zip'
     $driverExtractPath = Join-Path -Path $driverTempPath -ChildPath 'extracted'
     $DriverURL = "https://github.com/itsNileshHere/Windows-ISO-Debloater/archive/refs/heads/main.zip"
-    $bootImageMounted = $false
-    $driverChangesStarted = $false
-    $driverIntegrationRequiresAbort = $false
 
     try {
         Test-InternetConnection | Out-Null
 
-        # Create temp directories
         New-Item -ItemType Directory -Path $driverTempPath -Force -ErrorAction Stop | Out-Null
         New-Item -ItemType Directory -Path $driverExtractPath -Force -ErrorAction Stop | Out-Null
 
-        # Download drivers
-        Write-Host "  - Downloading drivers..." -ForegroundColor DarkGray
+        Write-Host "Downloading drivers..." -ForegroundColor DarkGray
         $previousProgressPreference = $ProgressPreference
         try {
             $ProgressPreference = 'SilentlyContinue'
@@ -3332,100 +3184,30 @@ if ($DoDriverIntegrate) {
         }
         Write-Log -msg "Drivers downloaded to $driverZipPath"
 
-        # Extract drivers
-        Write-Host "  - Extracting drivers..." -ForegroundColor DarkGray
+        Write-Host "Extracting drivers..." -ForegroundColor DarkGray
         Expand-Archive -LiteralPath $driverZipPath -DestinationPath $driverExtractPath -Force -ErrorAction Stop
         Write-Log -msg "Drivers extracted to $driverExtractPath"
 
-        # Get and verify driver path
         $driverSourcePath = Join-Path $driverExtractPath "Windows-ISO-Debloater-main\Drivers"
         if (-not (Test-Path -LiteralPath $driverSourcePath -PathType Container)) {
             throw "Driver folder was not found at '$driverSourcePath'."
         }
         Write-Log -msg "Driver source path verified: $driverSourcePath"
 
-        # Once servicing changes start, any later failure must abort ISO creation
-        # rather than exporting an image with only part of the driver integration.
-        $driverChangesStarted = $true
-
-        # Add drivers to install.wim
-        Write-Host "  - Adding drivers to install.wim..." -ForegroundColor DarkGray
+        Write-Host "Adding drivers to install.wim..." -ForegroundColor DarkGray
         Invoke-DismFailsafe {Add-WindowsDriver -Path $installMountDir -Driver $driverSourcePath -Recurse -ForceUnsigned} {& $script:NativeDismPath /image:$installMountDir /Add-Driver /driver:$driverSourcePath /recurse /ForceUnsigned}
         Write-Log -msg "Drivers added to install.wim"
-
-        # Add drivers to boot.wim. Always discard the mount if driver injection fails.
-        Write-Host "  - Adding drivers to boot.wim..." -ForegroundColor DarkGray
-        $bootWimPath = Join-Path $destinationPath "sources\boot.wim"
-        $bootMountDir = Join-Path -Path $script:WorkRoot -ChildPath 'mountdir\bootWIM'
-        New-Item -ItemType Directory -Path $bootMountDir -Force -ErrorAction Stop | Out-Null
-
-        $bootDriverAddSucceeded = $false
-        try {
-            Mount-WindowsImageWithOption -ImagePath $bootWimPath -Index 2 -Path $bootMountDir -Optimize $DoOptimizeMount
-            $bootImageMounted = $true
-
-            Invoke-DismFailsafe {Add-WindowsDriver -Path $bootMountDir -Driver $driverSourcePath -Recurse -ForceUnsigned} {& $script:NativeDismPath /image:$bootMountDir /Add-Driver /driver:$driverSourcePath /recurse /ForceUnsigned}
-            $bootDriverAddSucceeded = $true
-        }
-        finally {
-            if ($bootImageMounted) {
-                try {
-                    if ($bootDriverAddSucceeded) {
-                        Invoke-DismFailsafe {Dismount-WindowsImage -Path $bootMountDir -Save} {& $script:NativeDismPath /unmount-image /mountdir:$bootMountDir /commit}
-                    }
-                    else {
-                        Invoke-DismFailsafe {Dismount-WindowsImage -Path $bootMountDir -Discard} {& $script:NativeDismPath /unmount-image /mountdir:$bootMountDir /discard}
-                    }
-                    $bootImageMounted = $false
-                }
-                catch {
-                    $unmountFailure = $_
-
-                    if ($bootDriverAddSucceeded) {
-                        try {
-                            Invoke-DismFailsafe {Dismount-WindowsImage -Path $bootMountDir -Discard} {& $script:NativeDismPath /unmount-image /mountdir:$bootMountDir /discard}
-                            $bootImageMounted = $false
-                        }
-                        catch {
-                            throw "Failed to save boot.wim ($($unmountFailure.Exception.Message)) and the discard fallback also failed ($($_.Exception.Message))."
-                        }
-
-                        throw "Failed to save boot.wim; its driver changes were discarded. $($unmountFailure.Exception.Message)"
-                    }
-
-                    throw "Failed to discard boot.wim after the driver addition failed: $($unmountFailure.Exception.Message)"
-                }
-            }
-        }
-
-        Write-Log -msg "Drivers added to boot.wim"
-        Write-Host ("[OK] Driver integration completed") -ForegroundColor Green
-        Write-Log -msg "Driver integration completed"
     }
     catch {
-        Write-Host "Driver integration failed" -ForegroundColor Red
-        Write-Log -msg "Driver integration failed: $_"
-        if ($driverChangesStarted) {
-            $driverIntegrationRequiresAbort = $true
-        }
-    }
-    finally {
-        if (Test-Path -LiteralPath $driverTempPath) {
-            Remove-Item -LiteralPath $driverTempPath -Recurse -Force -ErrorAction SilentlyContinue 2>&1 | Write-Log
-        }
-    }
-
-    # Do not export the image if driver servicing failed after modifications began,
-    # or if DISM could not release the boot.wim mount.
-    if ($bootImageMounted -or $driverIntegrationRequiresAbort) {
-        Write-Host "[ERROR] Driver integration left the image in an uncertain state. Aborting ISO creation." -ForegroundColor Red
-        Write-Log -msg "Driver integration requires abort; boot.wim mounted: $bootImageMounted; driver servicing started: $driverChangesStarted."
+        Write-Host "Driver preparation or install.wim integration failed: $($_.Exception.Message)" -ForegroundColor Red
+        Write-Log -msg "Driver preparation or install.wim integration failed: $($_.Exception.Message)"
 
         try {
             Invoke-DismFailsafe {Dismount-WindowsImage -Path $installMountDir -Discard} {& $script:NativeDismPath /unmount-image /mountdir:$installMountDir /discard}
+            Write-Log -msg "Discarded install.wim after driver integration failure"
         }
         catch {
-            Write-Log -msg "Failed to discard the installation image after driver integration failure: $_"
+            Write-Log -msg "Failed to discard install.wim after driver integration failure: $_"
         }
 
         try {
@@ -3435,16 +3217,11 @@ if ($DoDriverIntegrate) {
             Write-Log -msg "Failed to dismount the source ISO after driver integration failure: $_"
         }
 
-        if ($bootImageMounted) {
-            Write-Log -msg "Workspace preserved at '$script:WorkRoot' because a boot.wim DISM mount may still be registered."
+        try {
+            Remove-TempFiles
         }
-        else {
-            try {
-                Remove-TempFiles
-            }
-            catch {
-                Write-Log -msg "Failed to clean the workspace after discarding the installation image: $_"
-            }
+        catch {
+            Write-Log -msg "Temporary files or mount directory were preserved after driver integration failure: $_"
         }
 
         Pause
@@ -3524,6 +3301,7 @@ if ($exportSuccess) {
     if (-not (Test-Path "$destinationPath\sources\install.wim")) {
         Write-Host "Error: Unable to create the WIM file. Check logs for details." -ForegroundColor Red
         Write-Log -msg "Final install.wim missing"
+        Remove-TempFiles
         Pause
         Exit
     } else {
@@ -3532,6 +3310,7 @@ if ($exportSuccess) {
 } else {
     Write-Host "Error: Unable to export modified WIM file. Check logs for details." -ForegroundColor Red
     Write-Log -msg "WIM export failed, original WIM file preserved"
+    Remove-TempFiles
     Pause
     Exit
 }
@@ -3554,6 +3333,167 @@ try {
 } catch {
     Write-Host "Error: WIM file validation failed - $($_)" -ForegroundColor Red
     Write-Log -msg "WIM validation failed: $_"
+}
+
+# Service boot.wim only after install.wim has been fully committed,
+# exported, and validated. TPM bypass and driver injection share one mount.
+$bootServicingRequested = ($DoTPMBypass -or $DoDriverIntegrate)
+
+if ($bootServicingRequested) {
+    Write-Host "Servicing boot.wim..." -ForegroundColor Cyan
+    Write-Log -msg "Starting boot.wim servicing after install.wim was released"
+
+    $bootWimPath = Join-Path $destinationPath "sources\boot.wim"
+    $bootMountDir = $script:ImageMountRoot
+    $bootImageMounted = $false
+    $systemHiveLoaded = $false
+    $bootServiceFailure = $null
+    $bootUnmountFailure = $null
+
+    $labConfigValues = @(
+        "BypassTPMCheck",
+        "BypassSecureBootCheck",
+        "BypassStorageCheck",
+        "BypassCPUCheck",
+        "BypassRAMCheck"
+    )
+
+    try {
+        if (-not (Test-Path -LiteralPath $bootMountDir -PathType Container)) {
+            throw "The dedicated boot.wim mount directory is missing: '$bootMountDir'."
+        }
+
+        $remainingMountFiles = @(Get-ChildItem -LiteralPath $bootMountDir -Force -ErrorAction Stop)
+        if ($remainingMountFiles.Count -gt 0) {
+            throw "'$bootMountDir' is not empty after install.wim was unmounted. Manual inspection is required."
+        }
+
+        Mount-WindowsImageWithOption -ImagePath $bootWimPath -Index 2 -Path $bootMountDir -Optimize $DoOptimizeMount
+        $bootImageMounted = $true
+
+        if ($DoTPMBypass) {
+            Write-Host "Applying Windows Setup hardware-check bypass..." -ForegroundColor DarkGray
+            $regOutput = & reg.exe load HKLM\xSYSTEM "$bootMountDir\Windows\System32\config\SYSTEM" 2>&1
+            $regExitCode = $LASTEXITCODE
+            $regOutput | Write-Log
+            if ($regExitCode -ne 0) {
+                throw "Failed to load the boot.wim SYSTEM registry hive (exit code $regExitCode)."
+            }
+            $systemHiveLoaded = $true
+
+            foreach ($valueName in $labConfigValues) {
+                $regOutput = & reg.exe add "HKLM\xSYSTEM\Setup\LabConfig" /v $valueName /t REG_DWORD /d 1 /f 2>&1
+                $regExitCode = $LASTEXITCODE
+                $regOutput | Write-Log
+                if ($regExitCode -ne 0) {
+                    throw "Failed to set LabConfig value '$valueName' (exit code $regExitCode)."
+                }
+            }
+
+            Write-Log -msg "Windows Setup hardware-check bypass values applied to boot.wim"
+        }
+
+        if ($DoDriverIntegrate) {
+            if ([string]::IsNullOrWhiteSpace($driverSourcePath) -or -not (Test-Path -LiteralPath $driverSourcePath -PathType Container)) {
+                throw "The extracted driver source is unavailable: '$driverSourcePath'."
+            }
+
+            Write-Host "Adding drivers to boot.wim..." -ForegroundColor DarkGray
+            Invoke-DismFailsafe {Add-WindowsDriver -Path $bootMountDir -Driver $driverSourcePath -Recurse -ForceUnsigned} {& $script:NativeDismPath /image:$bootMountDir /Add-Driver /driver:$driverSourcePath /recurse /ForceUnsigned}
+            Write-Log -msg "Drivers added to boot.wim"
+        }
+    }
+    catch {
+        $bootServiceFailure = $_
+        Write-Log -msg "boot.wim servicing failed: $($_.Exception.Message)"
+    }
+    finally {
+        if ($systemHiveLoaded) {
+            $regOutput = & reg.exe unload HKLM\xSYSTEM 2>&1
+            $regExitCode = $LASTEXITCODE
+            $regOutput | Write-Log
+
+            if ($regExitCode -ne 0) {
+                $hiveFailure = "Failed to unload boot.wim SYSTEM registry hive (exit code $regExitCode)."
+                Write-Log -msg $hiveFailure
+                if (-not $bootServiceFailure) {
+                    $bootServiceFailure = $hiveFailure
+                }
+            }
+            else {
+                $systemHiveLoaded = $false
+            }
+        }
+
+        if ($bootImageMounted) {
+            try {
+                if ($bootServiceFailure) {
+                    Invoke-DismFailsafe {Dismount-WindowsImage -Path $bootMountDir -Discard} {& $script:NativeDismPath /unmount-image /mountdir:$bootMountDir /discard}
+                    Write-Log -msg "Discarded boot.wim after servicing failure"
+                }
+                else {
+                    Invoke-DismFailsafe {Dismount-WindowsImage -Path $bootMountDir -Save} {& $script:NativeDismPath /unmount-image /mountdir:$bootMountDir /commit}
+                    Write-Log -msg "boot.wim changes committed successfully"
+                }
+
+                $bootImageMounted = $false
+            }
+            catch {
+                $unmountFailure = $_
+                if (-not $bootServiceFailure) {
+                    $bootServiceFailure = $unmountFailure
+                }
+                Write-Log -msg "Failed to release boot.wim mount: $($_.Exception.Message)"
+
+                try {
+                    Invoke-DismFailsafe {Dismount-WindowsImage -Path $bootMountDir -Discard} {& $script:NativeDismPath /unmount-image /mountdir:$bootMountDir /discard}
+                    $bootImageMounted = $false
+                    Write-Log -msg "Discard fallback released boot.wim mount"
+                }
+                catch {
+                    $bootUnmountFailure = $_
+                    Write-Log -msg "Discard fallback failed; boot.wim mount remains registered: $($_.Exception.Message)"
+                }
+            }
+        }
+    }
+
+    if ($driverTempPath -and (Test-Path -LiteralPath $driverTempPath)) {
+        Remove-Item -LiteralPath $driverTempPath -Recurse -Force -ErrorAction SilentlyContinue 2>&1 | Write-Log
+    }
+
+    if ($bootServiceFailure -or $bootImageMounted) {
+        Write-Host "boot.wim servicing failed. ISO creation has been aborted." -ForegroundColor Red
+        Write-Log -msg "Aborting ISO creation after boot.wim servicing failure. Mount still registered: $bootImageMounted"
+
+        try {
+            Dismount-DiskImage -ImagePath $isoFilePath -ErrorAction Stop | Out-Null
+        }
+        catch {
+            Write-Log -msg "Failed to dismount the source ISO after boot.wim servicing failure: $_"
+        }
+
+        if ($bootImageMounted) {
+            Write-Log -msg "Preserving '$bootMountDir' because DISM may still have a boot.wim mount registered. Manual recovery is required."
+        }
+        else {
+            try {
+                Remove-TempFiles
+            }
+            catch {
+                Write-Log -msg "Temporary files or mount directory were preserved after boot.wim servicing failure: $_"
+            }
+        }
+
+        Pause
+        Exit 1
+    }
+
+    Write-Host "boot.wim servicing completed" -ForegroundColor Green
+    Write-Log -msg "boot.wim servicing completed successfully"
+}
+else {
+    Write-Log -msg "boot.wim servicing skipped"
 }
 
 Write-Log -msg "Checking required files"
