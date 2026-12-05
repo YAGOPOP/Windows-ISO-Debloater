@@ -26,10 +26,10 @@ The following mechanisms have been removed:
 - **Windows capabilities:** removal is enabled by default and uses an inventory-driven keep-profile workflow. The script inventories installed capabilities from the mounted image, matches known entries against `Data/CapabilityCatalog.json`, and removes known optional capabilities excluded from the selected profile. Unknown and ambiguous capabilities are preserved by default. Choose a Recommended profile, an interactive keep list, or a reusable custom JSON profile.
 - **Low-level Windows packages:** these are independent from Capabilities and use their own inventory/catalog/keep-profile workflow. Only known packages whose DISM state is exactly `Installed` are eligible for removal; unknown, ambiguous, invalid, superseded, staged, pending, and other non-Installed records are preserved. Removal is **disabled by default**. Enable it with `-WindowsPackagesRemove yes` and choose a Recommended, Interactive, or CustomProfile keep list.
 - **AI components:** enabled by default on Windows 11 builds (22000 or later). When enabled, the script removes matching provisioned AppX packages and applies the related AI settings. Use `-AIRemove no` to skip this step.
-- **Windows Setup hardware checks:** the optional `-TPMBypass yes` setting writes the five `LabConfig` values (TPM, Secure Boot, storage, CPU, and RAM checks) to the Windows Setup environment in `boot.wim` index 2. It does not fake hardware eligibility or suppress compatibility warnings. Installing on unsupported hardware remains unsupported and may affect compatibility, servicing, or updates.
+- **Windows Setup hardware checks:** the bypass is enabled by default and writes the five `LabConfig` values (TPM, Secure Boot, storage, CPU, and RAM checks) to the Windows Setup environment in `boot.wim` index 2. Use `-TPMBypass no` to skip it. It does not fake hardware eligibility or suppress compatibility warnings. Installing on unsupported hardware remains unsupported and may affect compatibility, servicing, or updates.
 - **Optimized image mounting:** enabled by default. The script mounts `install.wim` and `boot.wim` with the DISM `-Optimize` / `/Optimize` option to reduce initial mount time; the first access to some directories can take longer. Disable it with `-OptimizeMount no`.
 - **Automatic Windows Updates:** disabled by default through the `NoAutoUpdate=1` policy at `WindowsUpdate\AU`. This disables automatic updates; it does not stop the Windows Update service. Use `-DisableAutoUpdate no` to leave this policy unchanged.
-- **OOBE region:** optionally set Netherlands as the default country/region on the OOBE selection screen using `Oobe.xml` and GeoID `176`. This is off by default; the user can still select another region. It does not change Windows display language or keyboard layout. Enable it with `-NetherlandsRegion yes`.
+- **OOBE region:** by default, the script sets Netherlands as the default country/region on the OOBE selection screen using `Oobe.xml` and GeoID `176`. The user can still select another region. Use `-NetherlandsRegion no` to leave the region unchanged. This does not change Windows display language or keyboard layout.
 - **Device Encryption:** by default, the script writes `PreventDeviceEncryption=1` to prevent automatic Device Encryption on new installations. This does not decrypt or change already-encrypted drives.
 - **OneDrive:** OneDrive is **not uninstalled**. The script still removes its default-profile startup entry and applies policy values that disable file sync and block Known Folder Move opt-in. These OneDrive restrictions are currently applied unconditionally.
 - **Game capture:** GameDVR capture is disabled in the default user profile, and the `BcastDVRUserService` and `GameBarPresenceWriter` services are disabled. The Game Bar protocol/WinRT redirection described above has been removed; these separate GameDVR/Game Mode defaults remain.
@@ -83,7 +83,7 @@ You can also use **Code → Download ZIP** on [this repository](https://github.c
                                   # Default: no; PowerShell cmdlets are tried first, with native DISM fallback
 -OptimizeMount "yes"              # Use DISM -Optimize when mounting install.wim and boot.wim [Default: yes]
 -DisableAutoUpdate "yes"          # Set Windows Update policy NoAutoUpdate=1 [Default: yes]
--NetherlandsRegion "yes"          # Set Netherlands (GeoID 176) as the OOBE default region [Default: no]
+-NetherlandsRegion "yes"          # Set Netherlands (GeoID 176) as the OOBE default region [Default: yes]
 -AppxRemove "yes"                 # Enable provisioned AppX removal [Default: yes]
 -AppxMode "Recommended"           # Recommended, Interactive, or CustomProfile
 -AppxProfilePath "path\profile.json" # JSON keep profile; used with CustomProfile (relative paths use the current directory)
@@ -94,7 +94,7 @@ You can also use **Code → Download ZIP** on [this repository](https://github.c
 -WindowsPackagesMode "Recommended" # Recommended, Interactive, or CustomProfile
 -WindowsPackagesProfilePath "path\profile.json" # Windows package JSON keep profile; used with CustomProfile
 -AIRemove "yes"                   # Remove optional AI components on Windows 11 [Default: yes]
--TPMBypass "yes"                  # Apply the optional LabConfig setup-check bypass [Default: no]
+-TPMBypass "yes"                  # Apply LabConfig setup-check bypass [Default: yes]
 -DisableDeviceEncryption "yes"    # Prevent automatic Device Encryption [Default: yes]
 -UserFoldersEnable "yes"          # Restore user folders in Explorer [Default: yes]
 -DriverIntegrate "yes"            # Integrate drivers from the Drivers folder [Default: no]
@@ -143,11 +143,11 @@ Examples:
 # Disable optimized image mounting and allow automatic Windows Updates
 .\isoDebloaterScript.ps1 -OptimizeMount no -DisableAutoUpdate no
 
-# Set Netherlands as the default OOBE region
-.\isoDebloaterScript.ps1 -NetherlandsRegion yes
+# Leave the OOBE region unchanged
+.\isoDebloaterScript.ps1 -NetherlandsRegion no
 
-# Enable the optional Windows Setup hardware-check bypass
-.\isoDebloaterScript.ps1 -isoPath "C:\ISO\Windows.iso" -TPMBypass yes
+# Skip the Windows Setup hardware-check bypass
+.\isoDebloaterScript.ps1 -isoPath "C:\ISO\Windows.iso" -TPMBypass no
 
 # Allow Windows to use its default automatic Device Encryption behavior
 .\isoDebloaterScript.ps1 -DisableDeviceEncryption no
