@@ -2910,19 +2910,20 @@ if ($buildNumber -ge 22000) {
             $wsaifabricControlSets = @(
                 foreach ($controlSetName in $offlineControlSetNames) {
                     $servicesKey = "HKLM\zSYSTEM\$controlSetName\Services"
-                    $servicesQuery = & reg.exe query $servicesKey 2>&1
+                    $servicesQuery = & reg.exe query $servicesKey /s /f "WSAIFabricSvc" /k /e 2>&1
                     $servicesQueryExitCode = $LASTEXITCODE
                     $servicesQuery | Write-Log
 
-                    if ($servicesQueryExitCode -ne 0) {
-                        throw "Failed to enumerate services in $controlSetName (reg.exe exit code $servicesQueryExitCode)."
-                    }
-
-                    foreach ($line in $servicesQuery) {
-                        if ([string]$line -match '^HKEY_LOCAL_MACHINE\\zSYSTEM\\ControlSet[0-9]{3}\\Services\\WSAIFabricSvc$') {
-                            $controlSetName
-                            break
+                    if ($servicesQueryExitCode -eq 0) {
+                        foreach ($line in $servicesQuery) {
+                            if ([string]$line -match '^HKEY_LOCAL_MACHINE\\zSYSTEM\\ControlSet[0-9]{3}\\Services\\WSAIFabricSvc$') {
+                                $controlSetName
+                                break
+                            }
                         }
+                    }
+                    elseif ($servicesQueryExitCode -ne 1) {
+                        throw "Failed to search services in $controlSetName (reg.exe exit code $servicesQueryExitCode)."
                     }
                 }
             )
