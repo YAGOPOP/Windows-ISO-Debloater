@@ -2887,19 +2887,1024 @@ if ($buildNumber -ge 22000) {
             reg add "HKLM\zSOFTWARE\Policies\Microsoft\Windows\WindowsAI" /v "DisableClickToDo" /t REG_DWORD /d "1" /f 2>&1 | Write-Log
             # Disable WSAIFabricSvc directly in the offline SYSTEM hive.
             # Apply this to every stored control set so LastKnownGood cannot re-enable it.
-            $offlineSystemRoot = 'Registry::HKEY_LOCAL_MACHINE\zSYSTEM'
-            $offlineControlSets = @(Get-ChildItem -LiteralPath $offlineSystemRoot -ErrorAction Stop |
-                Where-Object { $_.PSChildName -match '^ControlSet\d{3}$' })
+            # Disable WSAIFabricSvc directly in the offline SYSTEM hive using reg.exe only.
+            # Apply this to every stored control set so LastKnownGood cannot re-enable it.
+            $controlSetQuery = & reg.exe query "HKLM\zSYSTEM" 2>&1
+            $controlSetQueryExitCode = $LASTEXITCODE
+            $controlSetQuery | Write-Log
 
-            if ($offlineControlSets.Count -eq 0) {
+            if ($controlSetQueryExitCode -ne 0) {
+                throw "Failed to enumerate control sets in the offline SYSTEM hive (reg.exe exit code $controlSetQueryExitCode)."
+            }
+
+            $offlineControlSetNames = @(
+                foreach ($line in $controlSetQuery) {
+                    if ([string]$line -match '^HKEY_LOCAL_MACHINE\\zSYSTEM\\(ControlSet\d{3})            # Hide AI components from Settings
+            reg add "HKLM\zSOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v "SettingsPageVisibility" /t REG_SZ /d "hide:aicomponents" /f 2>&1 | Write-Log
+            # Disable AI from Explorer
+            reg add "HKLM\zNTUSER\Software\Microsoft\Windows\CurrentVersion\WindowsCopilot" /v "AllowCopilotRuntime" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
+            reg add "HKLM\zNTUSER\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" /v "ShowCopilotButton" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
+            reg add "HKLM\zNTUSER\Software\Microsoft\Windows\CurrentVersion\Explorer\Taskband\AuxilliaryPins" /v "CopilotPWAPin" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
+            reg add "HKLM\zNTUSER\Software\Microsoft\Windows\CurrentVersion\Explorer\Taskband\AuxilliaryPins" /v "RecallPin" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
+            # Prevent Copilot PWA from auto-reinstalling
+            reg add "HKLM\zNTUSER\Software\Microsoft\Windows\CurrentVersion\Explorer\AutoInstalledPWAs" /v "CopilotPWAPreinstallCompleted" /t REG_DWORD /d "1" /f 2>&1 | Write-Log
+            # Block Copilot background access
+            reg add "HKLM\zNTUSER\Software\Microsoft\Windows\CurrentVersion\BackgroundAccessApplications\Microsoft.Copilot_8wekyb3d8bbwe" /v "Disabled" /t REG_DWORD /d "1" /f 2>&1 | Write-Log
+            reg add "HKLM\zNTUSER\Software\Microsoft\Windows\CurrentVersion\BackgroundAccessApplications\Microsoft.Copilot_8wekyb3d8bbwe" /v "DisabledByUser" /t REG_DWORD /d "1" /f 2>&1 | Write-Log
+            # Remove Ask Copilot from right-click context menu
+            reg add "HKLM\zNTUSER\SOFTWARE\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked" /v "{CB3B0003-8088-4EDE-8769-8B354AB2FF8C}" /t REG_SZ /d "Ask Copilot" /f 2>&1 | Write-Log
+            # Prevent Copilot from auto-opening on large screens
+            reg add "HKLM\zSOFTWARE\Microsoft\Windows\CurrentVersion\Notifications\Settings" /v "AutoOpenCopilotLargeScreens" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
+            # Prevent Copilot Appx from reinstalling via store policy
+            reg add "HKLM\zSOFTWARE\Policies\Microsoft\Windows\Appx\RemoveDefaultMicrosoftStorePackages" /v "Enabled" /t REG_DWORD /d "1" /f 2>&1 | Write-Log
+            reg add "HKLM\zSOFTWARE\Policies\Microsoft\Windows\Appx\RemoveDefaultMicrosoftStorePackages\Microsoft.Copilot_8wekyb3d8bbwe" /v "RemovePackage" /t REG_DWORD /d "1" /f 2>&1 | Write-Log
+            # Disable Copilot in Microsoft Office apps
+            reg add "HKLM\zNTUSER\Software\Microsoft\Office\16.0\Word\Options" /v "EnableCopilot" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
+            reg add "HKLM\zNTUSER\Software\Microsoft\Office\16.0\Excel\Options" /v "EnableCopilot" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
+            reg add "HKLM\zNTUSER\Software\Microsoft\Office\16.0\OneNote\Options\Copilot" /v "CopilotEnabled" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
+            reg add "HKLM\zNTUSER\Software\Policies\Microsoft\office\16.0\common\privacy" /v "controllerconnectedservicesenabled" /t REG_DWORD /d "2" /f 2>&1 | Write-Log
+            # Disable Copilot and Recall system-wide
+            reg add "HKLM\zSOFTWARE\Policies\Microsoft\Windows\WindowsCopilot" /v "TurnOffWindowsCopilot" /t REG_DWORD /d "1" /f 2>&1 | Write-Log
+            reg add "HKLM\zSOFTWARE\Policies\Microsoft\Windows\WindowsAI" /v "DisableAIDataAnalysis" /t REG_DWORD /d "1" /f 2>&1 | Write-Log
+            reg add "HKLM\zSOFTWARE\Policies\Microsoft\Windows\WindowsAI" /v "AllowRecallEnablement" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
+            reg add "HKLM\zSOFTWARE\Policies\Microsoft\Windows\WindowsAI" /v "TurnOffSavingSnapshots" /t REG_DWORD /d "1" /f 2>&1 | Write-Log
+            reg add "HKLM\zSOFTWARE\Policies\Microsoft\Windows\WindowsAI" /v "DisableSettingsAgent" /t REG_DWORD /d "1" /f 2>&1 | Write-Log
+            reg add "HKLM\zSOFTWARE\Microsoft\Windows\Shell\Copilot" /v "IsCopilotAvailable" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
+            reg add "HKLM\zSOFTWARE\Microsoft\Windows\Shell\Copilot" /v "CopilotDisabledReason" /t REG_SZ /d "FeatureIsDisabled" /f 2>&1 | Write-Log
+            # Disable Copilot and Recall for New Users
+            reg add "HKLM\zNTUSER\Software\Policies\Microsoft\Windows\WindowsCopilot" /v "TurnOffWindowsCopilot" /t REG_DWORD /d "1" /f 2>&1 | Write-Log
+            reg add "HKLM\zNTUSER\Software\Policies\Microsoft\Windows\WindowsAI" /v "DisableAIDataAnalysis" /t REG_DWORD /d "1" /f 2>&1 | Write-Log
+            reg add "HKLM\zNTUSER\Software\Policies\Microsoft\Windows\WindowsAI" /v "AllowRecallEnablement" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
+            reg add "HKLM\zNTUSER\Software\Policies\Microsoft\Windows\WindowsAI" /v "TurnOffSavingSnapshots" /t REG_DWORD /d "1" /f 2>&1 | Write-Log
+            reg add "HKLM\zNTUSER\Software\Policies\Microsoft\Windows\WindowsAI" /v "DisableSettingsAgent" /t REG_DWORD /d "1" /f 2>&1 | Write-Log
+            reg add "HKLM\zNTUSER\Software\Policies\Microsoft\Windows\WindowsAI" /v "DisableClickToDo" /t REG_DWORD /d "1" /f 2>&1 | Write-Log
+            reg add "HKLM\zNTUSER\Software\Microsoft\Windows\Shell\Copilot" /v "IsCopilotAvailable" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
+            reg add "HKLM\zNTUSER\Software\Microsoft\Windows\Shell\Copilot" /v "CopilotDisabledReason" /t REG_SZ /d "FeatureIsDisabled" /f 2>&1 | Write-Log
+            # Disable Recall on first logon
+            reg add "HKLM\zSOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce" /v "DisableRecall" /t REG_SZ /d "dism.exe /online /disable-feature /FeatureName:recall" /f 2>&1 | Write-Log
+        }
+        catch {
+            Write-Log -msg "Error modifying registry: $_"
+        }
+        finally {
+            # Always unload registry hives regardless of errors
+            reg unload HKLM\zSOFTWARE 2>&1 | Write-Log
+            reg unload HKLM\zSYSTEM 2>&1 | Write-Log
+            reg unload HKLM\zNTUSER 2>&1 | Write-Log
+        }
+        Write-Host ("[OK] AI Components removed") -ForegroundColor Green
+        Write-Log -msg "AI Components removal completed"
+    } else {
+        Write-Log -msg "AI Components removal skipped"
+    }
+}
+
+# Registry Tweaks
+Write-Host ("`n[INFO] Loading Registry...") -ForegroundColor Cyan
+Write-Log -msg "Loading registry"
+reg load HKLM\zCOMPONENTS "$installMountDir\Windows\System32\config\COMPONENTS" 2>&1 | Write-Log
+reg load HKLM\zDEFAULT "$installMountDir\Windows\System32\config\default" 2>&1 | Write-Log
+reg load HKLM\zNTUSER "$installMountDir\Users\Default\ntuser.dat" 2>&1 | Write-Log
+reg load HKLM\zSOFTWARE "$installMountDir\Windows\System32\config\SOFTWARE" 2>&1 | Write-Log
+reg load HKLM\zSYSTEM "$installMountDir\Windows\System32\config\SYSTEM" 2>&1 | Write-Log
+
+Write-Host ("[OK] Registry loaded") -ForegroundColor Green
+
+# Modify registry settings
+# Keep status alignment independent from package inventory and profiles.
+$statusColumn = 88
+Write-Host ("`n[INFO] Performing Registry Tweaks...") -ForegroundColor Cyan
+Write-Log -msg "Performing Registry Tweaks"
+
+# Disable Sponsored Apps
+Write-Host -NoNewline ("  Disabling Sponsored Apps".PadRight($statusColumn))
+Write-Log -msg "Disabling Sponsored Apps"
+reg add "HKLM\zSOFTWARE\Microsoft\Windows\CurrentVersion\ContentDeliveryManager" /v "OemPreInstalledAppsEnabled" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
+reg add "HKLM\zNTUSER\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager" /v "PreInstalledAppsEnabled" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
+reg add "HKLM\zNTUSER\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager" /v "SilentInstalledAppsEnabled" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
+reg add "HKLM\zSOFTWARE\Policies\Microsoft\Windows\CloudContent" /v "DisableWindowsConsumerFeatures" /t REG_DWORD /d "1" /f 2>&1 | Write-Log
+reg add "HKLM\zSOFTWARE\Microsoft\PolicyManager\current\device\Start" /v "ConfigureStartPins" /t REG_SZ /d '{\"pinnedList\": [{}]}' /f 2>&1 | Write-Log
+reg add "HKLM\zNTUSER\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager" /v "SubscribedContentEnabled" /t REG_SZ /d "0" /f 2>&1 | Write-Log
+reg add "HKLM\zNTUSER\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager" /v "SubscribedContentEnabled" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
+reg add "HKLM\zNTUSER\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager" /v "SubscribedContent-310093Enabled" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
+reg add "HKLM\zNTUSER\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager" /v "SubscribedContent-338388Enabled" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
+reg add "HKLM\zNTUSER\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager" /v "SubscribedContent-338389Enabled" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
+reg add "HKLM\zNTUSER\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager" /v "SubscribedContent-338393Enabled" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
+reg add "HKLM\zNTUSER\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager" /v "SubscribedContent-353694Enabled" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
+reg add "HKLM\zNTUSER\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager" /v "SubscribedContent-353696Enabled" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
+reg add "HKLM\zNTUSER\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager" /v "SubscribedContent-338387Enabled" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
+reg add "HKLM\zNTUSER\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager" /v "ContentDeliveryAllowed" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
+reg add "HKLM\zNTUSER\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager" /v "PreInstalledAppsEverEnabled" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
+reg add "HKLM\zNTUSER\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager" /v "SoftLandingEnabled" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
+reg add "HKLM\zNTUSER\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager" /v "SystemPaneSuggestionsEnabled" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
+reg delete "HKLM\zNTUSER\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager\Subscriptions" /f 2>&1 | Write-Log
+reg delete "HKLM\zNTUSER\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager\SuggestedApps" /f 2>&1 | Write-Log
+Write-Host "[DONE]" -ForegroundColor Green
+
+# Disable Telemetry
+Write-Host -NoNewline ("  Disabling Telemetry".PadRight($statusColumn))
+Write-Log -msg "Disabling Telemetry"
+# Diagnostic data off (0) is supported on Enterprise, Education, and Server editions only.
+# Read EditionID from the offline SOFTWARE hive of the image currently being modified.
+$telemetryLevel = 1
+try {
+    $editionId = (Get-ItemProperty -LiteralPath 'Registry::HKEY_LOCAL_MACHINE\zSOFTWARE\Microsoft\Windows NT\CurrentVersion' -Name 'EditionID' -ErrorAction Stop).EditionID
+    if ([string]::IsNullOrWhiteSpace([string]$editionId)) {
+        throw "EditionID is empty in the mounted Windows image."
+    }
+
+    if ([string]$editionId -match '^(Enterprise|Education|Server)') {
+        $telemetryLevel = 0
+    }
+
+    Write-Log -msg "Mounted image EditionID: $editionId; AllowTelemetry: $telemetryLevel"
+}
+catch {
+    # Use Required diagnostic data if the edition cannot be identified safely.
+    $telemetryLevel = 1
+    Write-Log -msg "Could not read mounted image EditionID; defaulting AllowTelemetry to 1. Error: $($_.Exception.Message)"
+}
+reg add "HKLM\zSOFTWARE\Policies\Microsoft\Windows\DataCollection" /v "AllowTelemetry" /t REG_DWORD /d "$telemetryLevel" /f 2>&1 | Write-Log
+reg add "HKLM\zNTUSER\Software\Microsoft\Personalization\Settings" /v "AcceptedPrivacyPolicy" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
+reg add "HKLM\zNTUSER\Software\Microsoft\Windows\CurrentVersion\Privacy" /v "TailoredExperiencesWithDiagnosticDataEnabled" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
+reg add "HKLM\zNTUSER\Software\Microsoft\Speech_OneCore\Settings\OnlineSpeechPrivacy" /v "HasAccepted" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
+reg add "HKLM\zNTUSER\Software\Microsoft\InputPersonalization" /v "RestrictImplicitInkCollection" /t REG_DWORD /d "1" /f 2>&1 | Write-Log
+reg add "HKLM\zNTUSER\Software\Microsoft\InputPersonalization" /v "RestrictImplicitTextCollection" /t REG_DWORD /d "1" /f 2>&1 | Write-Log
+reg add "HKLM\zNTUSER\Software\Microsoft\InputPersonalization\TrainedDataStore" /v "HarvestContacts" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
+reg add "HKLM\zNTUSER\Software\Microsoft\Windows\CurrentVersion\AdvertisingInfo" /v "Enabled" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
+reg add "HKLM\zSYSTEM\ControlSet001\Services\dmwappushservice" /v "Start" /t REG_DWORD /d "4" /f 2>&1 | Write-Log
+reg add "HKLM\zSOFTWARE\Policies\Microsoft\Windows\DataCollection" /v "DisableTelemetryOptInSettingsUx" /t REG_DWORD /d "1" /f 2>&1 | Write-Log
+Write-Host "[DONE]" -ForegroundColor Green
+
+# Disable Mouse Acceleration
+Write-Host -NoNewline ("  Disabling Mouse Acceleration".PadRight($statusColumn))
+Write-Log -msg "Disabling Mouse Acceleration"
+reg add "HKLM\zNTUSER\Control Panel\Mouse" /v "MouseSpeed" /t REG_SZ /d "0" /f 2>&1 | Write-Log
+reg add "HKLM\zNTUSER\Control Panel\Mouse" /v "MouseThreshold1" /t REG_SZ /d "0" /f 2>&1 | Write-Log
+reg add "HKLM\zNTUSER\Control Panel\Mouse" /v "MouseThreshold2" /t REG_SZ /d "0" /f 2>&1 | Write-Log
+Write-Host "[DONE]" -ForegroundColor Green
+
+# Disable Meet Now icon
+Write-Host -NoNewline ("  Disabling Meet".PadRight($statusColumn))
+Write-Log -msg "Disabling Meet"
+reg add "HKLM\zSOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v "HideSCAMeetNow" /t REG_DWORD /d "1" /f 2>&1 | Write-Log
+reg add "HKLM\zSOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v "AllowOnlineTips" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
+Write-Host "[DONE]" -ForegroundColor Green
+
+# Limit advertising personalization and consumer suggestions
+Write-Host -NoNewline ("  Disabling Ads and Stuffs".PadRight($statusColumn))
+Write-Log -msg "Disabling Ads and Stuffs"
+# Disable ad tailoring
+reg add "HKLM\zNTUSER\Software\Microsoft\Windows\CurrentVersion\AdvertisingInfo" /v "Enabled" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
+# Disable cloud-based content
+reg add "HKLM\zSOFTWARE\Policies\Microsoft\Windows\CloudContent" /v "DisableConsumerAccountStateContent" /t REG_DWORD /d "1" /f 2>&1 | Write-Log
+reg add "HKLM\zSOFTWARE\Policies\Microsoft\Windows\CloudContent" /v "DisableCloudOptimizedContent" /t REG_DWORD /d "1" /f 2>&1 | Write-Log
+# Disable Start Menu Suggestions
+reg add "HKLM\zNTUSER\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" /v "Start_IrisRecommendations" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
+# Disable News and Interest
+reg add "HKLM\zSOFTWARE\Policies\Microsoft\Windows\Windows Feeds" /v "EnableFeeds" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
+# Remove Spotlight icon from Desktop
+reg add "HKLM\zNTUSER\Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel" /v "{2cc5ca98-6485-489a-920e-b3e88a6ccce3}" /t REG_DWORD /d "1" /f 2>&1 | Write-Log
+# Disable Cortana
+reg add "HKLM\zSOFTWARE\Policies\Microsoft\Windows\Windows Search" /v "AllowCortana" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
+# Changes MenuShowDelay from 400 to 200
+reg add "HKLM\zNTUSER\Control Panel\Desktop" /v "MenuShowDelay" /t REG_SZ /d "200" /f 2>&1 | Write-Log
+# Disable everytime MRT download through Win Update
+reg add "HKLM\zSOFTWARE\Policies\Microsoft\MRT" /v "DontOfferThroughWUAU" /t REG_DWORD /d "1" /f 2>&1 | Write-Log
+# Disable Teams Auto installation
+reg add "HKLM\zSOFTWARE\Policies\Microsoft\Teams" /v "DisableInstallation" /t REG_DWORD /d "1" /f 2>&1 | Write-Log
+# Prevent the legacy Windows Mail app from running.
+reg add "HKLM\zSOFTWARE\Policies\Microsoft\Windows\Windows Mail" /v "PreventRun" /t REG_DWORD /d "1" /f 2>&1 | Write-Log
+Write-Host "[DONE]" -ForegroundColor Green
+
+# Disable automatic Windows Update when selected.
+if ($DoDisableAutoUpdate) {
+    Write-Host -NoNewline ("  Disabling automatic Windows Updates".PadRight($statusColumn))
+    Write-Log -msg "Disabling automatic Windows Updates"
+    reg add "HKLM\zSOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU" /v "NoAutoUpdate" /t REG_DWORD /d "1" /f 2>&1 | Write-Log
+    Write-Host "[DONE]" -ForegroundColor Green
+}
+else {
+    Write-Log -msg "Automatic Windows Update policy was not modified"
+}
+
+# Prevent automatic Device Encryption when explicitly selected in the main menu.
+if ($DoDisableDeviceEncryption) {
+    Write-Host -NoNewline ("  Preventing automatic Device Encryption".PadRight($statusColumn))
+    Write-Log -msg "Preventing automatic Device Encryption"
+    reg add "HKLM\zSYSTEM\ControlSet001\Control\BitLocker" /v "PreventDeviceEncryption" /t REG_DWORD /d "1" /f 2>&1 | Write-Log
+    Write-Host "[DONE]" -ForegroundColor Green
+}
+else {
+    Write-Log -msg "Automatic Device Encryption policy was not modified"
+}
+
+# Apply OneDrive sync restrictions; OneDrive itself is not uninstalled.
+Write-Host -NoNewline ("  Restricting OneDrive sync and folder backup".PadRight($statusColumn))
+Write-Log -msg "Applying OneDrive sync restrictions"
+reg delete "HKLM\zNTUSER\Software\Microsoft\Windows\CurrentVersion\Run" /v "OneDriveSetup" /f 2>&1 | Write-Log
+reg add "HKLM\zSOFTWARE\Policies\Microsoft\Windows\OneDrive" /v "DisableLibrariesDefaultSaveToOneDrive" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
+reg add "HKLM\zSOFTWARE\Policies\Microsoft\Windows\OneDrive" /v "DisableFileSyncNGSC" /t REG_DWORD /d "1" /f 2>&1 | Write-Log
+reg add "HKLM\zSOFTWARE\Policies\Microsoft\OneDrive" /v "KFMBlockOptIn" /t REG_DWORD /d "1" /f 2>&1 | Write-Log
+Write-Host "[DONE]" -ForegroundColor Green
+
+# Disable GameDVR capture and related recording services
+Write-Host -NoNewline ("  Disabling GameDVR and Components".PadRight($statusColumn))
+Write-Log -msg "Disabling GameDVR and Components"
+reg add "HKLM\zNTUSER\Software\Microsoft\Windows\CurrentVersion\GameDVR" /v "AppCaptureEnabled" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
+reg add "HKLM\zNTUSER\System\GameConfigStore" /v "GameDVR_Enabled" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
+reg add "HKLM\zSOFTWARE\Policies\Microsoft\Windows\GameDVR" /v "AllowGameDVR" /t REG_DWORD /d 0 /f 2>&1 | Write-Log
+reg add "HKLM\zSYSTEM\ControlSet001\Services\BcastDVRUserService" /v "Start" /t REG_DWORD /d 4 /f 2>&1 | Write-Log
+reg add "HKLM\zSYSTEM\ControlSet001\Services\GameBarPresenceWriter" /v "Start" /t REG_DWORD /d 4 /f 2>&1 | Write-Log
+Write-Host "[DONE]" -ForegroundColor Green
+
+# Set the default user's automatic Game Mode preference
+Write-Host -NoNewline ("  Setting Game Mode preference".PadRight($statusColumn))
+Write-Log -msg "Setting default Game Mode preference"
+reg add "HKLM\zNTUSER\Software\Microsoft\GameBar" /v "AutoGameModeEnabled" /t REG_DWORD /d 0 /f 2>&1 | Write-Log
+Write-Host "[DONE]" -ForegroundColor Green
+
+# Configure OOBE account and network setup behavior
+Write-Host -NoNewline ("  Tweaking OOBE Settings".PadRight($statusColumn))
+Write-Log -msg "Tweaking OOBE Settings"
+# Prevent the privacy settings experience from launching for new users on first sign-in.
+reg add "HKLM\zSOFTWARE\Policies\Microsoft\Windows\OOBE" /v "DisablePrivacyExperience" /t REG_DWORD /d "1" /f 2>&1 | Write-Log
+reg add "HKLM\zSOFTWARE\Microsoft\Windows\CurrentVersion\OOBE" /v "BypassNRO" /t REG_DWORD /d "1" /f 2>&1 | Write-Log
+reg add "HKLM\zSOFTWARE\Microsoft\Windows\CurrentVersion\OOBE" /v "BypassNROGatherOptions" /t REG_DWORD /d "1" /f 2>&1 | Write-Log
+Write-Host "[DONE]" -ForegroundColor Green
+
+# Disable the Microsoft Store source in WinGet without disabling WinGet itself.
+Write-Host -NoNewline ("  Disabling WinGet Microsoft Store source".PadRight($statusColumn))
+Write-Log -msg "Disabling WinGet Microsoft Store source"
+reg add "HKLM\zSOFTWARE\Policies\Microsoft\Windows\AppInstaller" /v "EnableMicrosoftStoreSource" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
+Write-Host "[DONE]" -ForegroundColor Green
+
+# Copy the unattended setup answer file when it is available.
+if (Test-Path -LiteralPath $autounattendXmlPath -PathType Leaf) {
+    Write-Host -NoNewline ("  Copying Autounattend.xml".PadRight($statusColumn))
+    Write-Log -msg "Copying Autounattend.xml"
+    Copy-Item -LiteralPath $autounattendXmlPath -Destination $destinationPath -Force -ErrorAction Stop
+    Write-Host "[DONE]" -ForegroundColor Green
+}
+else {
+    Write-Host -NoNewline ("  Autounattend.xml not found".PadRight($statusColumn))
+    Write-Log -msg "Autounattend.xml not found at $autounattendXmlPath"
+    Write-Host "[SKIPPED]" -ForegroundColor Yellow
+}
+
+# Optionally set the default country/region on the Windows OOBE region-selection page.
+# Oobe.xml expects a decimal GeoID; the Netherlands is GeoID 176 (0xB0).
+if ($DoNetherlandsRegion) {
+    Write-Host -NoNewline ("  Setting Netherlands as the default OOBE region".PadRight($statusColumn))
+    Write-Log -msg "Setting Netherlands as the default OOBE region (GeoID 176)"
+
+    $oobeInfoDirectory = Join-Path $installMountDir "Windows\System32\Oobe\Info"
+    $oobeXmlPath = Join-Path $oobeInfoDirectory "Oobe.xml"
+    try {
+        New-Item -ItemType Directory -Path $oobeInfoDirectory -Force -ErrorAction Stop | Out-Null
+        $oobeXml = @'
+<?xml version="1.0" encoding="utf-8"?>
+<FirstExperience>
+    <oobe>
+        <defaults>
+            <location>176</location>
+        </defaults>
+    </oobe>
+</FirstExperience>
+'@
+        Set-Content -LiteralPath $oobeXmlPath -Value $oobeXml -Encoding UTF8 -ErrorAction Stop
+        Write-Log -msg "Created Oobe.xml with Netherlands default location at '$oobeXmlPath'."
+        Write-Host "[DONE]" -ForegroundColor Green
+    }
+    catch {
+        Write-Log -msg "Failed to create Netherlands Oobe.xml: $($_.Exception.Message)"
+        throw
+    }
+}
+else {
+    Write-Log -msg "Default OOBE region was not changed"
+}
+
+# Hide the Windows Chat taskbar icon
+Write-Host -NoNewline ("  Hiding the Windows Chat taskbar icon".PadRight($statusColumn))
+Write-Log -msg "Hiding the Windows Chat taskbar icon"
+reg add "HKLM\zSOFTWARE\Policies\Microsoft\Windows\Windows Chat" /v "ChatIcon" /t REG_DWORD /d "3" /f 2>&1 | Write-Log
+Write-Host "[DONE]" -ForegroundColor Green
+
+# Scheduled tasks are left intact; do not edit the internal TaskCache database.
+
+# boot.wim servicing is intentionally deferred until install.wim is fully committed and exported.
+if (-not $DoTPMBypass) {
+    Write-Log -msg "Windows Setup hardware-check bypass skipped"
+}
+
+# Bring back user folders
+if ($buildNumber -ge 22000) {
+    if ($DoUserFoldersEnable) {
+        Write-Host ("`n[INFO] Restoring User Folders...") -ForegroundColor Cyan
+
+        reg add "HKLM\zSOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\NameSpace\{B4BFCC3A-DB2C-424C-B029-7FE99A87C641}" /f 2>&1 | Write-Log
+        reg add "HKLM\zSOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\NameSpace\{d3162b92-9365-467a-956b-92703aca08af}" /f 2>&1 | Write-Log
+        reg add "HKLM\zSOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\NameSpace\{088e3905-0323-4b02-9826-5d99428e115f}" /f 2>&1 | Write-Log
+        reg add "HKLM\zSOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\NameSpace\{3dfdf296-dbec-4fb4-81d1-6a3438bcf4de}" /f 2>&1 | Write-Log
+        reg add "HKLM\zSOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\NameSpace\{24ad3ad4-a569-4530-98e1-ab02f9417aa8}" /f 2>&1 | Write-Log
+        reg add "HKLM\zSOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\NameSpace\{f86fa3ab-70d2-4fc7-9c99-fcbf05467f3a}" /f 2>&1 | Write-Log
+
+        reg add "HKLM\zSOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\NameSpace\{B4BFCC3A-DB2C-424C-B029-7FE99A87C641}" /v "HideIfEnabled" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
+        reg add "HKLM\zSOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\NameSpace\{d3162b92-9365-467a-956b-92703aca08af}" /v "HideIfEnabled" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
+        reg add "HKLM\zSOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\NameSpace\{088e3905-0323-4b02-9826-5d99428e115f}" /v "HideIfEnabled" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
+        reg add "HKLM\zSOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\NameSpace\{3dfdf296-dbec-4fb4-81d1-6a3438bcf4de}" /v "HideIfEnabled" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
+        reg add "HKLM\zSOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\NameSpace\{24ad3ad4-a569-4530-98e1-ab02f9417aa8}" /v "HideIfEnabled" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
+        reg add "HKLM\zSOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\NameSpace\{f86fa3ab-70d2-4fc7-9c99-fcbf05467f3a}" /v "HideIfEnabled" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
+
+        reg add "HKLM\zSOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\NameSpace\{B4BFCC3A-DB2C-424C-B029-7FE99A87C641}" /v "HiddenByDefault" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
+        reg add "HKLM\zSOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\NameSpace\{d3162b92-9365-467a-956b-92703aca08af}" /v "HiddenByDefault" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
+        reg add "HKLM\zSOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\NameSpace\{088e3905-0323-4b02-9826-5d99428e115f}" /v "HiddenByDefault" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
+        reg add "HKLM\zSOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\NameSpace\{3dfdf296-dbec-4fb4-81d1-6a3438bcf4de}" /v "HiddenByDefault" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
+        reg add "HKLM\zSOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\NameSpace\{24ad3ad4-a569-4530-98e1-ab02f9417aa8}" /v "HiddenByDefault" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
+        reg add "HKLM\zSOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\NameSpace\{f86fa3ab-70d2-4fc7-9c99-fcbf05467f3a}" /v "HiddenByDefault" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
+
+        Write-Host ("[OK] User Folders Restored") -ForegroundColor Green
+        Write-Log -msg "User folders restored successfully"
+    } else {
+        Write-Log -msg "User folders restoration cancelled"
+    }
+}
+
+Write-Host ("`n[INFO] Unloading Registry...") -ForegroundColor Cyan
+Write-Log -msg "Unloading registry"
+reg unload HKLM\zCOMPONENTS 2>&1 | Write-Log
+reg unload HKLM\zDEFAULT 2>&1 | Write-Log
+reg unload HKLM\zNTUSER 2>&1 | Write-Log
+reg unload HKLM\zSOFTWARE 2>&1 | Write-Log
+reg unload HKLM\zSYSTEM 2>&1 | Write-Log
+Write-Host ("[OK] Success") -ForegroundColor Green
+
+# Integrate Intel RST/VMD Drivers into install.wim first.
+# The same extracted source is retained for the later, separate boot.wim mount.
+$driverTempPath = $null
+$driverSourcePath = $null
+
+if ($DoDriverIntegrate) {
+    Write-Host "Preparing Intel RST/VMD Drivers..." -ForegroundColor Cyan
+    Write-Host "Drivers will be added to install.wim now and boot.wim after install.wim is released." -ForegroundColor DarkGray
+    Write-Log -msg "Starting sequential Intel RST/VMD driver integration"
+
+    $driverTempPath = Join-Path -Path $script:WorkRoot -ChildPath 'drivers'
+    $driverZipPath = Join-Path -Path $driverTempPath -ChildPath 'drivers.zip'
+    $driverExtractPath = Join-Path -Path $driverTempPath -ChildPath 'extracted'
+    $DriverURL = "https://github.com/itsNileshHere/Windows-ISO-Debloater/archive/refs/heads/main.zip"
+
+    try {
+        Test-InternetConnection | Out-Null
+
+        New-Item -ItemType Directory -Path $driverTempPath -Force -ErrorAction Stop | Out-Null
+        New-Item -ItemType Directory -Path $driverExtractPath -Force -ErrorAction Stop | Out-Null
+
+        Write-Host "Downloading drivers..." -ForegroundColor DarkGray
+        $previousProgressPreference = $ProgressPreference
+        try {
+            $ProgressPreference = 'SilentlyContinue'
+            Invoke-WebRequest -Uri $DriverURL -OutFile $driverZipPath -UseBasicParsing -ErrorAction Stop
+        }
+        finally {
+            $ProgressPreference = $previousProgressPreference
+        }
+
+        if (-not (Test-Path -LiteralPath $driverZipPath -PathType Leaf)) {
+            throw "Driver archive was not downloaded to '$driverZipPath'."
+        }
+        Write-Log -msg "Drivers downloaded to $driverZipPath"
+
+        Write-Host "Extracting drivers..." -ForegroundColor DarkGray
+        Expand-Archive -LiteralPath $driverZipPath -DestinationPath $driverExtractPath -Force -ErrorAction Stop
+        Write-Log -msg "Drivers extracted to $driverExtractPath"
+
+        $driverSourcePath = Join-Path $driverExtractPath "Windows-ISO-Debloater-main\Drivers"
+        if (-not (Test-Path -LiteralPath $driverSourcePath -PathType Container)) {
+            throw "Driver folder was not found at '$driverSourcePath'."
+        }
+        Write-Log -msg "Driver source path verified: $driverSourcePath"
+
+        Write-Host "Adding drivers to install.wim..." -ForegroundColor DarkGray
+        Invoke-DismFailsafe {Add-WindowsDriver -Path $installMountDir -Driver $driverSourcePath -Recurse -ForceUnsigned} {& $script:NativeDismPath /image:$installMountDir /Add-Driver /driver:$driverSourcePath /recurse /ForceUnsigned}
+        Write-Log -msg "Drivers added to install.wim"
+    }
+    catch {
+        Write-Host "Driver preparation or install.wim integration failed: $($_.Exception.Message)" -ForegroundColor Red
+        Write-Log -msg "Driver preparation or install.wim integration failed: $($_.Exception.Message)"
+
+        try {
+            Invoke-DismFailsafe {Dismount-WindowsImage -Path $installMountDir -Discard} {& $script:NativeDismPath /unmount-image /mountdir:$installMountDir /discard}
+            Write-Log -msg "Discarded install.wim after driver integration failure"
+        }
+        catch {
+            Write-Log -msg "Failed to discard install.wim after driver integration failure: $_"
+        }
+
+        try {
+            Dismount-DiskImage -ImagePath $isoFilePath -ErrorAction Stop | Out-Null
+        }
+        catch {
+            Write-Log -msg "Failed to dismount the source ISO after driver integration failure: $_"
+        }
+
+        try {
+            Remove-TempFiles
+        }
+        catch {
+            Write-Log -msg "Temporary files or mount directory were preserved after driver integration failure: $_"
+        }
+
+        Pause
+        Exit 1
+    }
+}
+else {
+    Write-Log -msg "Driver integration skipped"
+}
+
+# Unmounting and cleaning up the image
+Write-Host ("`n[INFO] Cleaning up image...") -ForegroundColor Cyan
+Write-Log -msg "Cleaning up image"
+Invoke-DismFailsafe {Repair-WindowsImage -Path $installMountDir -StartComponentCleanup -ResetBase} {& $script:NativeDismPath /image:$installMountDir /Cleanup-Image /StartComponentCleanup /ResetBase}
+
+Write-Host ("`n[INFO] Unmounting and Exporting image...") -ForegroundColor Cyan
+Write-Log -msg "Unmounting image"
+try {
+    Invoke-DismFailsafe {Dismount-WindowsImage -Path $installMountDir -Save} {& $script:NativeDismPath /unmount-image /mountdir:$installMountDir /commit}
+    Write-Log -msg "Image unmounted successfully"
+}
+catch {
+    Write-Host "`n`nFailed to Unmount the Image. Check Logs for more info." -ForegroundColor Red
+    Write-Host "Close any File Explorer windows or processes accessing C:\WIDmnt before manual recovery."
+    Write-Host "Run the following code in Powershell(as admin) to unmount the broken image: "
+    Write-Host "Dismount-WindowsImage -Path $installMountDir -Discard" -ForegroundColor Yellow
+    Write-Log -msg "Failed to unmount image: $_"
+    try {
+        Remove-TempFiles
+    }
+    catch {
+        Write-Log -msg "Temporary workspace or mount directory was preserved after install.wim unmount failure: $_"
+    }
+    Pause
+    Exit 1
+}
+
+Write-Log -msg "Exporting image"
+$tempWimPath = "$destinationPath\sources\install_temp.wim"
+$exportSuccess = $false
+
+if ($DoESDConvert) {
+    Write-Host ("`n[INFO] Compressing image to esd...") -ForegroundColor Cyan
+    Write-Log -msg "Compressing image to esd"
+    try {
+        $process = Start-Process -FilePath $script:NativeDismPath -ArgumentList "/Export-Image /SourceImageFile:`"$destinationPath\sources\install.wim`" /SourceIndex:$sourceIndex /DestinationImageFile:`"$tempWimPath`" /Compress:Recovery /CheckIntegrity" -Wait -NoNewWindow -PassThru
+        if ($process.ExitCode -eq 0 -and (Test-Path $tempWimPath)) {
+            $exportSuccess = $true
+            Write-Host ("[OK] Compression completed") -ForegroundColor Green
+            Write-Log -msg "Compression completed"
+        } else {
+            Write-Host "Compression failed with exit code: $($process.ExitCode)" -ForegroundColor Red
+            Write-Log -msg "Compression failed with exit code: $($process.ExitCode)"
+        }
+    } catch {
+        Write-Host "Compression failed with error: $_" -ForegroundColor Red
+        Write-Log -msg "Compression failed with error: $_"
+    }
+}
+else {
+    Write-Host ("`n[INFO] Exporting image to wim...") -ForegroundColor Cyan
+    Write-Log -msg "Exporting image to wim"
+    try {
+        Invoke-DismFailsafe {Export-WindowsImage -SourceImagePath "$destinationPath\sources\install.wim" -SourceIndex $sourceIndex -DestinationImagePath $tempWimPath -CompressionType Maximum -CheckIntegrity} {& $script:NativeDismPath /Export-Image /SourceImageFile:$destinationPath\sources\install.wim /SourceIndex:$sourceIndex /DestinationImageFile:$tempWimPath /compress:max}
+        if (Test-Path $tempWimPath) {
+            $exportSuccess = $true
+            Write-Host ("[OK] Export completed successfully") -ForegroundColor Green
+            Write-Log -msg "Export completed successfully"
+        } else {
+            Write-Host "Export failed - temp WIM not found" -ForegroundColor Red
+            Write-Log -msg "Export failed - temp WIM not found"
+        }
+    } catch {
+        Write-Host "Export failed with error: $_" -ForegroundColor Red
+        Write-Log -msg "Export failed with error: $_"
+    }
+}
+
+if ($exportSuccess) {
+    Remove-Item -Path "$destinationPath\sources\install.wim" -Force
+    Move-Item -Path $tempWimPath -Destination "$destinationPath\sources\install.wim" -Force
+
+    if (-not (Test-Path "$destinationPath\sources\install.wim")) {
+        Write-Host "Error: Unable to create the WIM file. Check logs for details." -ForegroundColor Red
+        Write-Log -msg "Final install.wim missing"
+        Remove-TempFiles
+        Pause
+        Exit
+    } else {
+        Write-Log -msg "WIM file successfully replaced"
+    }
+} else {
+    Write-Host "Error: Unable to export modified WIM file. Check logs for details." -ForegroundColor Red
+    Write-Log -msg "WIM export failed, original WIM file preserved"
+    Remove-TempFiles
+    Pause
+    Exit
+}
+
+# Verify the WIM file is accessible and valid
+try {
+    $wimPath = Get-WindowsImage -ImagePath "$destinationPath\sources\install.wim" -ErrorAction Stop
+    if ($wimPath) {
+        Write-Host ("[OK] WIM file validation successful: $($wimPath.Count) images found") -ForegroundColor Green
+        Write-Log -msg "WIM validation passed: $($wimPath.Count) images found"
+
+        # Force a filesystem sync to ensure all changes are written to disk
+        [System.IO.File]::OpenWrite("$destinationPath\sources\install.wim").Close()
+        # Add a small delay to ensure file operations are complete
+        Start-Sleep -Seconds 3
+    } else {
+        Write-Warning "WIM file validation returned no images"
+        Write-Log -msg "WIM validation warning: No images returned"
+    }
+} catch {
+    Write-Host "Error: WIM file validation failed - $($_)" -ForegroundColor Red
+    Write-Log -msg "WIM validation failed: $_"
+}
+
+# Service boot.wim only after install.wim has been fully committed,
+# exported, and validated. TPM bypass and driver injection share one mount.
+$bootServicingRequested = ($DoTPMBypass -or $DoDriverIntegrate)
+
+if ($bootServicingRequested) {
+    Write-Host "Servicing boot.wim..." -ForegroundColor Cyan
+    Write-Log -msg "Starting boot.wim servicing after install.wim was released"
+
+    $bootWimPath = Join-Path $destinationPath "sources\boot.wim"
+    $bootMountDir = $script:ImageMountRoot
+    $bootImageMounted = $false
+    $systemHiveLoaded = $false
+    $bootServiceFailure = $null
+    $bootUnmountFailure = $null
+
+    $labConfigValues = @(
+        "BypassTPMCheck",
+        "BypassSecureBootCheck",
+        "BypassStorageCheck",
+        "BypassCPUCheck",
+        "BypassRAMCheck"
+    )
+
+    try {
+        if (-not (Test-Path -LiteralPath $bootMountDir -PathType Container)) {
+            throw "The dedicated boot.wim mount directory is missing: '$bootMountDir'."
+        }
+
+        Assert-NoRegisteredDismMounts
+        $remainingMountFiles = @(Get-ChildItem -LiteralPath $bootMountDir -Force -ErrorAction Stop)
+        if ($remainingMountFiles.Count -gt 0) {
+            throw "'$bootMountDir' is not empty after install.wim was unmounted. Manual inspection is required."
+        }
+
+        Mount-WindowsImageWithOption -ImagePath $bootWimPath -Index 2 -Path $bootMountDir -Optimize $DoOptimizeMount
+        $bootImageMounted = $true
+
+        if ($DoTPMBypass) {
+            Write-Host "Applying Windows Setup hardware-check bypass..." -ForegroundColor DarkGray
+            $regOutput = & reg.exe load HKLM\xSYSTEM "$bootMountDir\Windows\System32\config\SYSTEM" 2>&1
+            $regExitCode = $LASTEXITCODE
+            $regOutput | Write-Log
+            if ($regExitCode -ne 0) {
+                throw "Failed to load the boot.wim SYSTEM registry hive (exit code $regExitCode)."
+            }
+            $systemHiveLoaded = $true
+
+            foreach ($valueName in $labConfigValues) {
+                $regOutput = & reg.exe add "HKLM\xSYSTEM\Setup\LabConfig" /v $valueName /t REG_DWORD /d 1 /f 2>&1
+                $regExitCode = $LASTEXITCODE
+                $regOutput | Write-Log
+                if ($regExitCode -ne 0) {
+                    throw "Failed to set LabConfig value '$valueName' (exit code $regExitCode)."
+                }
+            }
+
+            Write-Log -msg "Windows Setup hardware-check bypass values applied to boot.wim"
+        }
+
+        if ($DoDriverIntegrate) {
+            if ([string]::IsNullOrWhiteSpace($driverSourcePath) -or -not (Test-Path -LiteralPath $driverSourcePath -PathType Container)) {
+                throw "The extracted driver source is unavailable: '$driverSourcePath'."
+            }
+
+            Write-Host "Adding drivers to boot.wim..." -ForegroundColor DarkGray
+            Invoke-DismFailsafe {Add-WindowsDriver -Path $bootMountDir -Driver $driverSourcePath -Recurse -ForceUnsigned} {& $script:NativeDismPath /image:$bootMountDir /Add-Driver /driver:$driverSourcePath /recurse /ForceUnsigned}
+            Write-Log -msg "Drivers added to boot.wim"
+        }
+    }
+    catch {
+        $bootServiceFailure = $_
+        Write-Log -msg "boot.wim servicing failed: $($_.Exception.Message)"
+    }
+    finally {
+        if ($systemHiveLoaded) {
+            $regOutput = & reg.exe unload HKLM\xSYSTEM 2>&1
+            $regExitCode = $LASTEXITCODE
+            $regOutput | Write-Log
+
+            if ($regExitCode -ne 0) {
+                $hiveFailure = "Failed to unload boot.wim SYSTEM registry hive (exit code $regExitCode)."
+                Write-Log -msg $hiveFailure
+                if (-not $bootServiceFailure) {
+                    $bootServiceFailure = $hiveFailure
+                }
+            }
+            else {
+                $systemHiveLoaded = $false
+            }
+        }
+
+        if ($bootImageMounted) {
+            try {
+                if ($bootServiceFailure) {
+                    Invoke-DismFailsafe {Dismount-WindowsImage -Path $bootMountDir -Discard} {& $script:NativeDismPath /unmount-image /mountdir:$bootMountDir /discard}
+                    Write-Log -msg "Discarded boot.wim after servicing failure"
+                }
+                else {
+                    Invoke-DismFailsafe {Dismount-WindowsImage -Path $bootMountDir -Save} {& $script:NativeDismPath /unmount-image /mountdir:$bootMountDir /commit}
+                    Write-Log -msg "boot.wim changes committed successfully"
+                }
+
+                $bootImageMounted = $false
+            }
+            catch {
+                $unmountFailure = $_
+                if (-not $bootServiceFailure) {
+                    $bootServiceFailure = $unmountFailure
+                }
+                Write-Log -msg "Failed to release boot.wim mount: $($_.Exception.Message)"
+
+                try {
+                    Invoke-DismFailsafe {Dismount-WindowsImage -Path $bootMountDir -Discard} {& $script:NativeDismPath /unmount-image /mountdir:$bootMountDir /discard}
+                    $bootImageMounted = $false
+                    Write-Log -msg "Discard fallback released boot.wim mount"
+                }
+                catch {
+                    $bootUnmountFailure = $_
+                    Write-Log -msg "Discard fallback failed; boot.wim mount remains registered: $($_.Exception.Message)"
+                }
+            }
+        }
+    }
+
+    if ($driverTempPath -and (Test-Path -LiteralPath $driverTempPath)) {
+        Remove-Item -LiteralPath $driverTempPath -Recurse -Force -ErrorAction SilentlyContinue 2>&1 | Write-Log
+    }
+
+    if ($bootServiceFailure -or $bootImageMounted) {
+        Write-Host "boot.wim servicing failed. ISO creation has been aborted." -ForegroundColor Red
+        Write-Log -msg "Aborting ISO creation after boot.wim servicing failure. Mount still registered: $bootImageMounted"
+
+        try {
+            Dismount-DiskImage -ImagePath $isoFilePath -ErrorAction Stop | Out-Null
+        }
+        catch {
+            Write-Log -msg "Failed to dismount the source ISO after boot.wim servicing failure: $_"
+        }
+
+        if ($bootImageMounted) {
+            Write-Log -msg "Preserving '$bootMountDir' because DISM may still have a boot.wim mount registered. Manual recovery is required."
+        }
+        else {
+            try {
+                Remove-TempFiles
+            }
+            catch {
+                Write-Log -msg "Temporary files or mount directory were preserved after boot.wim servicing failure: $_"
+            }
+        }
+
+        Pause
+        Exit 1
+    }
+
+    Write-Host "boot.wim servicing completed" -ForegroundColor Green
+    Write-Log -msg "boot.wim servicing completed successfully"
+}
+else {
+    Write-Log -msg "boot.wim servicing skipped"
+}
+
+Write-Log -msg "Checking required files"
+if ($outputISO) {
+    $requestedISOPath = $outputISO
+} else {
+    $requestedISOPath = Select-OutputISOFile
+    if ([string]::IsNullOrWhiteSpace($requestedISOPath)) {
+        Write-Host ([Environment]::NewLine + "No output location selected. Exiting...") -ForegroundColor Yellow
+        Write-Log -msg "Output ISO selection cancelled"
+        Remove-TempFiles
+        Pause
+        Exit 1
+    }
+}
+
+try {
+    $ISOFile = Resolve-OutputISOPath -Path $requestedISOPath
+} catch {
+    Write-Host ([Environment]::NewLine + "Invalid output ISO path: $($_.Exception.Message)") -ForegroundColor Red
+    Write-Log -msg "Invalid output ISO path: $($_.Exception.Message)"
+    Remove-TempFiles
+    Pause
+    Exit 1
+}
+
+$selectedEditionName = ""
+if ($selectedImage) {
+    $selectedEditionName = [string]$selectedImage.ImageName
+}
+
+if ([string]::IsNullOrWhiteSpace($selectedEditionName)) {
+    Write-Host "`nError: Unable to determine the selected Windows edition for the ISO volume label." -ForegroundColor Red
+    Write-Log -msg "ISO creation aborted: selected Windows edition name is unavailable"
+    Remove-TempFiles
+    Pause
+    Exit 1
+}
+
+# Use the selected Windows edition as the ISO volume label, normalized for OSCDIMG.
+$isoVolumeLabel = [regex]::Replace($selectedEditionName.Trim(), '[^\p{L}\p{N} _-]+', '-')
+$isoVolumeLabel = [regex]::Replace($isoVolumeLabel, '\s+', ' ')
+$trimVolumeLabelCharacters = [char[]]@(' ', '-')
+$isoVolumeLabel = $isoVolumeLabel.Trim($trimVolumeLabelCharacters)
+
+if ($isoVolumeLabel.Length -gt 32) {
+    $isoVolumeLabel = $isoVolumeLabel.Substring(0, 32).TrimEnd($trimVolumeLabelCharacters)
+}
+
+if ([string]::IsNullOrWhiteSpace($isoVolumeLabel)) {
+    Write-Host "`nError: The selected Windows edition cannot be used as an ISO volume label." -ForegroundColor Red
+    Write-Log -msg "ISO creation aborted: normalized ISO volume label is empty"
+    Remove-TempFiles
+    Pause
+    Exit 1
+}
+
+Write-Log -msg "Selected Windows edition for ISO volume label: $selectedEditionName"
+Write-Log -msg "ISO volume label (maximum 32 characters): $isoVolumeLabel"
+Write-Log -msg "ISO output path set to: $ISOFile"
+
+if ($DoUseOscdimg) {
+    if (-not (Test-Path -Path $Oscdimg)) {
+        $missingOscdimgPath = $Oscdimg
+        $Oscdimg = $OscdimgDownloadPath
+        $OscdimgPath = Split-Path -Path $OscdimgDownloadPath -Parent
+
+        Write-Log -msg "Oscdimg.exe not found at '$missingOscdimgPath'; workspace download fallback will be used."
+        Write-Host "`nOscdimg.exe not found at '$missingOscdimgPath'." -ForegroundColor Red
+        Write-Host "`nTrying to Download oscdimg.exe..." -ForegroundColor Cyan
+
+        Test-InternetConnection | Out-Null
+
+        # Downloading Oscdimg.exe
+        # Courtesy: https://github.com/p0w3rsh3ll/ADK
+        $ADKfolder = Join-Path -Path $script:WorkRoot -ChildPath 'ADKDownload'
+        $CabFileName = "5d984200acbde182fd99cbfbe9bad133.cab"
+        $ExtractedFileName = "fil720cc132fbb53f3bed2e525eb77bdbc1"
+
+        New-Item -ItemType Directory -Path $OscdimgPath -Force 2>&1 | Write-Log
+        New-Item -ItemType Directory -Path $ADKfolder -Force 2>&1 | Write-Log
+
+        # Resolve the URL
+        $RedirectResponse = Invoke-WebRequest -Uri "https://go.microsoft.com/fwlink/?linkid=2290227" -MaximumRedirection 0 -UseBasicParsing -ErrorAction SilentlyContinue
+        if ($RedirectResponse.StatusCode -eq 302) {
+            $BaseURL = $RedirectResponse.Headers.Location.TrimEnd('/') + "/"
+            $CabURL = "$BaseURL`Installers/$CabFileName"
+            $CabFilePath = "$ADKfolder\$CabFileName"
+
+            Write-Log -msg "Downloading CAB file from: $CabURL"
+            Invoke-WebRequest -Uri $CabURL -OutFile $CabFilePath -UseBasicParsing
+
+            # Extract the CAB file
+            Write-Log -msg "Extracting CAB file..."
+            expand.exe -F:* $CabFilePath $ADKfolder 2>&1 | Write-Log
+
+            # Move the required file
+            $ExtractedFilePath = "$ADKfolder\$ExtractedFileName"
+            $FinalFilePath = "$OscdimgPath\oscdimg.exe"
+
+            if (Test-Path $ExtractedFilePath) {
+                Move-Item -Path $ExtractedFilePath -Destination $FinalFilePath -Force 2>&1 | Write-Log
+                Write-Host "Oscdimg.exe downloaded successfully" -ForegroundColor Green
+                Write-Log -msg "Oscdimg.exe successfully placed in: $OscdimgPath"
+            }
+            else {
+                Write-Log -msg "Error: Extracted file not found!"
+            }
+        }
+        else {
+            Write-Host "Error: Failed to download Oscdimg.exe" -ForegroundColor Red
+            Write-Log -msg "Failed to resolve ADK download link. HTTP Status: $($RedirectResponse.StatusCode)"
+            Remove-TempFiles
+            Pause
+            Exit
+        }
+    }
+
+    # Generate ISO
+    Write-Host ("`n[INFO] Generating ISO...") -ForegroundColor Cyan
+    Write-Log -msg "Generating ISO using OSCDIMG"
+    try {
+        $etfsbootPath = "$destinationPath\boot\etfsboot.com"
+        $efisysPath = "$destinationPath\efi\Microsoft\boot\efisys.bin"
+        $bootData = "2#p0,e,b`"$etfsbootPath`"#pEF,e,b`"$efisysPath`""
+        Write-Log -msg "Boot data set: $bootData"
+
+        $oscdimgArgs = @(
+            "-bootdata:$bootData",
+            "-m",               # Ignore maximum size limit
+            "-o",               # Optimize for space
+            "-h",               # Show hidden files
+            "-u2",              # UDF 2.0
+            "-udfver102",       # UDF version 1.02
+            "`"-l$isoVolumeLabel`"",   # Set volume label from the selected Windows edition
+            "`"$destinationPath`"",
+            "`"$ISOFile`""
+        )
+
+        Write-Log -msg "OSCDIMG command: $Oscdimg $($oscdimgArgs -join ' ')"
+        $oscdimgProcess = Start-Process -FilePath "$Oscdimg" -ArgumentList $oscdimgArgs -PassThru -Wait -NoNewWindow
+
+        if ($oscdimgProcess.ExitCode -eq 0) {
+            Write-Host ("[OK] ISO creation successful") -ForegroundColor Green
+            Write-Log -msg "ISO successfully created with exit code 0"
+        } else {
+            Write-Warning "ISO creation finished with errors"
+            Write-Log -msg "OSCDIMG exited with code: $($oscdimgProcess.ExitCode)"
+        }
+    }
+    catch {
+        Write-Log -msg "Failed to generate ISO with exit code: $_"
+    }
+}
+else {
+    Write-Host "`n[INFO] Preparing ISO creation..." -ForegroundColor Cyan
+    Write-Log -msg "Preparing ISO creation"
+
+    # ISOWriter class
+    # More Here: https://learn.microsoft.com/en-us/windows/win32/api/_imapi/
+    if (!('ISOWriter' -as [Type])) {
+        Add-Type -TypeDefinition @'
+        using System;
+        using System.Runtime.InteropServices;
+        using System.Runtime.InteropServices.ComTypes;
+
+        public class ISOWriter {
+            [DllImport("shlwapi.dll", CharSet = CharSet.Unicode, ExactSpelling = true, PreserveSig = false)]
+            private static extern void SHCreateStreamOnFileEx(string fileName, uint mode, uint attributes, bool create, IStream streamNull, out IStream stream);
+            public static bool Create(string filePath, ref object imageStream, int blockSize, int totalBlocks) {IStream resultStream = (IStream)imageStream, imageFile; SHCreateStreamOnFileEx(filePath, 0x1001, 0x80, true, null, out imageFile); const int bufferSize = 1024; int remainingBlocks = totalBlocks;
+                while (remainingBlocks > 0) { int blocksToWrite = Math.Min(remainingBlocks, bufferSize); resultStream.CopyTo(imageFile, blocksToWrite * blockSize, IntPtr.Zero, IntPtr.Zero); remainingBlocks -= blocksToWrite;}
+                imageFile.Commit(0);
+                return true;}
+        }
+'@
+    }
+
+    $comObjects = @()
+    $isoCreationSucceeded = $false
+
+    try {
+        # Initialize boot configuration
+        $bootStream = New-Object -ComObject ADODB.Stream -Property @{ Type = 1 }
+        $comObjects += $bootStream
+        $bootStream.Open()
+        $bootStream.LoadFromFile("$destinationPath\efi\Microsoft\boot\efisys.bin")
+        # $bootStream.LoadFromFile("$destinationPath\efi\Microsoft\boot\efisys_noprompt.bin")
+
+        # Configure boot and filesystem
+        $bootOptions = New-Object -ComObject IMAPI2FS.BootOptions -Property @{
+            PlatformId = 0xEF
+            Manufacturer = "Microsoft"
+            Emulation = 0
+        }
+        $comObjects += $bootOptions
+        $bootOptions.AssignBootImage($bootStream)
+
+        $FSImage = New-Object -ComObject IMAPI2FS.MsftFileSystemImage -Property @{
+            FileSystemsToCreate = 4
+            UDFRevision = 0x102
+            FreeMediaBlocks = 0
+            VolumeName = $isoVolumeLabel
+        }
+        $comObjects += $FSImage
+
+        Write-Log -msg "Creating ISO structure"
+        $FSImage.Root.AddTree($destinationPath, $false)
+        $FSImage.BootImageOptions = $bootOptions
+
+        Write-Host "[INFO] Generating ISO..." -ForegroundColor Cyan
+        Write-Log -msg "Generating ISO using ISOWriter"
+        $resultImage = $FSImage.CreateResultImage()
+        $comObjects += $resultImage
+
+        $writerSucceeded = [ISOWriter]::Create($ISOFile, [ref]$resultImage.ImageStream, $resultImage.BlockSize, $resultImage.TotalBlocks)
+        if (-not $writerSucceeded) {
+            throw "The ISO writer did not report success."
+        }
+
+        if (-not (Test-Path -LiteralPath $ISOFile -PathType Leaf)) {
+            throw "The ISO writer did not create the expected output file: $ISOFile"
+        }
+
+        $expectedLength = [long]$resultImage.BlockSize * [long]$resultImage.TotalBlocks
+        $actualLength = (Get-Item -LiteralPath $ISOFile -ErrorAction Stop).Length
+        if ($actualLength -ne $expectedLength) {
+            throw "The created ISO has an unexpected size. Expected $expectedLength bytes; found $actualLength bytes."
+        }
+
+        $isoCreationSucceeded = $true
+        Write-Log -msg "ISO successfully created at: $ISOFile ($actualLength bytes)"
+    }
+    catch {
+        Write-Host "ISO creation failed: $($_.Exception.Message)" -ForegroundColor Red
+        Write-Log -msg "ISO creation failed: $($_.Exception.Message)"
+    }
+    finally {
+        foreach ($obj in $comObjects) {
+            if ($obj) {
+                while ([Runtime.InteropServices.Marshal]::ReleaseComObject($obj) -gt 0) { }
+            }
+        }
+        [GC]::Collect()
+        [GC]::WaitForPendingFinalizers()
+
+        if ($isoCreationSucceeded) {
+            Write-Host "[OK] ISO creation successful" -ForegroundColor Green
+        }
+    }
+}
+
+# ISO verification
+if (Test-Path -Path $ISOFile) {
+    try {
+        $verifyMntResult = Mount-DiskImage -ImagePath "$ISOFile" -PassThru
+        $verifyDrive = ($verifyMntResult | Get-Volume).DriveLetter
+        $isoMountPoint = "${verifyDrive}:\"
+        $reqFiles = @("sources\install.wim", "sources\boot.wim", "boot\bcd", "boot\boot.sdi", "bootmgr", "bootmgr.efi", "efi\microsoft\boot\efisys.bin")
+        $missingFiles = $reqFiles | Where-Object { -not (Test-Path (Join-Path $isoMountPoint $_)) }
+
+        Dismount-DiskImage -ImagePath "$ISOFile" 2>&1 | Write-Log
+
+        if ($missingFiles) {
+            Write-Host "`nError: Created ISO is missing critical files" -ForegroundColor Red
+            Write-Log -msg "ISO verification failed - missing files: $($missingFiles -join ', ')"
+        }
+        else {
+            Write-Host "`nScript Completed. Can find the ISO at `"$ISOFile`"" -ForegroundColor Green
+            Write-Log -msg "ISO verification successful"
+        }
+    }
+    catch {
+        Write-Warning "`nUnable to verify ISO integrity"
+        Write-Log -msg "Failed to verify ISO: $_"
+    }
+} else {
+    Write-Host "`nError: ISO file wasn't created" -ForegroundColor Red
+    Write-Log -msg "ISO file wasn't created"
+}
+
+# Remove temporary files
+Write-Log -msg "Removing temporary files"
+try {
+    Remove-TempFiles
+}
+catch {
+    Write-Log -msg "Failed to remove temporary files: $_"
+}
+finally {
+    Write-Log -msg "Script completed"
+}
+
+Write-Host
+Pause
+) {
+                        $Matches[1]
+                    }
+                }
+            )
+
+            if ($offlineControlSetNames.Count -eq 0) {
                 throw "No ControlSet### keys were found in the offline SYSTEM hive."
             }
 
             $wsaifabricControlSets = @(
-                foreach ($controlSet in $offlineControlSets) {
-                    $serviceKeyPath = Join-Path -Path $controlSet.PSPath -ChildPath 'Services\WSAIFabricSvc'
-                    if (Test-Path -LiteralPath $serviceKeyPath) {
-                        $controlSet.PSChildName
+                foreach ($controlSetName in $offlineControlSetNames) {
+                    $serviceKey = "HKLM\zSYSTEM\$controlSetName\Services\WSAIFabricSvc"
+                    & reg.exe query $serviceKey 2>&1 | Write-Log
+                    $serviceQueryExitCode = $LASTEXITCODE
+
+                    if ($serviceQueryExitCode -eq 0) {
+                        $controlSetName
                     }
                 }
             )
