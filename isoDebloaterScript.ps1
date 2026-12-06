@@ -281,73 +281,6 @@ function Initialize-WorkDirectory {
 }
 
 
-# Run a PowerShell DISM cmdlet and fall back to native DISM when needed.
-# A failed fallback is terminating so the caller cannot continue with an incomplete operation.
-function Invoke-DismFailsafe {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)]
-        [scriptblock]$PS,
-
-        [Parameter(Mandatory)]
-        [scriptblock]$Dism
-    )
-
-    $previousErrorActionPreference = $ErrorActionPreference
-    $powerShellFailure = $null
-
-    if ($useDISM -ine "yes") {
-        try {
-            $ErrorActionPreference = 'Stop'
-
-            $powerShellOutput = @(& $PS 2>&1)
-            if ($powerShellOutput.Count -gt 0) {
-                $powerShellOutput | Write-Log
-            }
-
-            return
-        }
-        catch {
-            $powerShellFailure = $_
-            Write-Log -msg "PowerShell DISM cmdlet failed; attempting native DISM fallback: $($_.Exception.Message)"
-        }
-        finally {
-            $ErrorActionPreference = $previousErrorActionPreference
-        }
-    }
-
-    try {
-        $ErrorActionPreference = 'Stop'
-
-        & $Dism
-        $dismExitCode = $LASTEXITCODE
-
-        Write-Log -msg "Native DISM completed with exit code: $dismExitCode"
-
-        # DISM exit code 3010 means success; a restart is required.
-        if ($dismExitCode -notin @(0, 3010)) {
-            throw "DISM exited with code $dismExitCode."
-        }
-
-        if ($dismExitCode -eq 3010) {
-            Write-Log -msg "DISM completed successfully; restart is required (exit code 3010)."
-        }
-    }
-    catch {
-        $dismFailure = $_
-        $failureMessage = if ($powerShellFailure) {
-            "PowerShell cmdlet failed: $($powerShellFailure.Exception.Message). "
-        } else {
-            ""
-        }
-
-        throw "$failureMessage Native DISM operation failed: $($dismFailure.Exception.Message)"
-    }
-    finally {
-        $ErrorActionPreference = $previousErrorActionPreference
-    }
-}
-
 # Confirmation Function
 function Get-Confirmation {
     param([string]$Question, [bool]$DefaultValue = $true, [string]$Description = "")
@@ -435,14 +368,9 @@ function Test-InternetConnection {
 function Get-WimDetails {
     param ( [Parameter(Mandatory = $true)][string]$MountPath )
     try {
-        $out = & $script:NativeDismPath /Image:$MountPath /Get-Intl /English | Out-String
-        Write-Log -msg "DISM Output for Get-WimDetails:`n$out"
-        $buildMatch = [regex]::Match($out, "Image Version: \d+\.\d+\.(\d+)\.\d+")
-        $langMatch = [regex]::Match($out, "(?i)Default\s+system\s+UI\s+language\s*:\s*([a-z]{2}-[A-Z]{2})")
-        [PSCustomObject]@{
-            BuildNumber = if ($buildMatch.Success) { $buildMatch.Groups[1].Value } else { $null }
-            Language = if ($langMatch.Success) { $langMatch.Groups[1].Value } else { $null }
-        }
+        $imageDetails = Get-WIDImageDetails -MountPath $MountPath -DismPath $script:NativeDismPath
+        Write-Log -msg "Retrieved offline image details for '$MountPath': Build $($imageDetails.BuildNumber), language $($imageDetails.Language)"
+        return $imageDetails
     }
     catch {
         Write-Host "Failed to get WIM info: $($_.Exception.Message)" -ForegroundColor Red
@@ -461,7 +389,7 @@ function Get-ImageIndex {
     try {
         # Use structured objects instead of parsing localized native DISM output.
         # This avoids host-dependent code-page decoding differences in Windows PowerShell and pwsh.
-        $imageInfo = @(Get-WindowsImage -ImagePath $ImagePath -ErrorAction Stop)
+        $imageInfo = @(Get-WIDImageInfo -ImagePath $ImagePath)
 
         if ($imageInfo.Count -eq 0) {
             throw "No images were found in: $ImagePath"
@@ -792,7 +720,7 @@ if (-not (Test-Path $installWimPath)) {
             Write-Log -msg "Converting and Mounting image: $sourceIndex. $($selectedImage.ImageName)"
 
             # Convert ESD to WIM
-            Invoke-DismFailsafe {Export-WindowsImage -SourceImagePath $installEsdPath -SourceIndex $sourceIndex -DestinationImagePath $installWimPath -CompressionType Maximum -CheckIntegrity} {& $script:NativeDismPath /Export-Image /SourceImageFile:$installEsdPath /SourceIndex:$sourceIndex /DestinationImageFile:$installWimPath /Compress:max /CheckIntegrity}
+            Export-WIDImage -SourceImagePath $installEsdPath -SourceIndex $sourceIndex -DestinationImagePath $installWimPath -CompressionType Maximum -DismPath $script:NativeDismPath -CheckIntegrity -UseNativeDism:($useDISM -ieq 'yes')
             # Remove the ESD file after conversion
             Remove-Item $installEsdPath -Force
             # Mount the converted WIM with SourceIndex 1
@@ -1439,7 +1367,7 @@ function Invoke-AppxRemovalWorkflow {
             $groupFailures = 0
             foreach ($packageName in $group.PackageNames) {
                 try {
-                    Invoke-DismFailsafe { Remove-ProvisionedAppxPackage -Path $MountPath -PackageName $packageName -ErrorAction Stop } { & $script:NativeDismPath /image:$MountPath /Remove-ProvisionedAppxPackage /PackageName:$packageName }
+                    Remove-WIDProvisionedAppxPackage -MountPath $MountPath -PackageName $packageName -DismPath $script:NativeDismPath -UseNativeDism:($useDISM -ieq 'yes')
                     $removedRecords++
                     Write-Log -msg "Removed AppX '$($group.Name)' (internal package identifier '$packageName')."
                 }
@@ -1954,7 +1882,7 @@ function Invoke-WindowsPackageRemovalWorkflow {
         Write-Host ([Environment]::NewLine + "[INFO] Inventorying Windows packages...") -ForegroundColor Cyan
         Write-Log -msg "Inventorying Windows packages"
 
-        $allPackages = @(Get-WindowsPackage -Path $MountPath -ErrorAction Stop)
+        $allPackages = @(Get-WIDWindowsPackages -MountPath $MountPath)
         $installedPackages = @($allPackages | Where-Object { ([string]$_.PackageState).Trim() -ieq "Installed" })
         $nonInstalledPackages = @($allPackages | Where-Object { ([string]$_.PackageState).Trim() -ine "Installed" })
         Write-Log -msg "Windows package inventory contains $($allPackages.Count) records; $($installedPackages.Count) Installed; $($nonInstalledPackages.Count) in other states."
@@ -2186,11 +2114,7 @@ function Invoke-WindowsPackageRemovalWorkflow {
             $lastFailureMessage = $null
             foreach ($packageName in @($group.PackageNames | Sort-Object)) {
                 try {
-                    Invoke-DismFailsafe {
-                        Remove-WindowsPackage -Path $MountPath -PackageName $packageName -ErrorAction Stop
-                    } {
-                        & $script:NativeDismPath "/Image:$MountPath" "/Remove-Package" "/PackageName:$packageName"
-                    }
+                    Remove-WIDWindowsPackage -MountPath $MountPath -PackageName $packageName -DismPath $script:NativeDismPath -UseNativeDism:($useDISM -ieq 'yes')
                     $removedRecords++
                     Write-Log -msg "Removed Windows package '$($group.Name)' (internal identity '$packageName')."
                 }
@@ -2240,7 +2164,7 @@ function Invoke-CapabilityRemovalWorkflow {
         Write-Host ([Environment]::NewLine + "[INFO] Inventorying installed Windows capabilities...") -ForegroundColor Cyan
         Write-Log -msg "Inventorying Windows capabilities"
 
-        $allCapabilities = @(Get-WindowsCapability -Path $MountPath -ErrorAction Stop)
+        $allCapabilities = @(Get-WIDWindowsCapabilities -MountPath $MountPath)
         $inventory = @($allCapabilities | Where-Object { [string]$_.State -eq "Installed" })
         $notInstalledCount = $allCapabilities.Count - $inventory.Count
         Write-Log -msg "Windows capability inventory contains $($allCapabilities.Count) records; $($inventory.Count) installed; $notInstalledCount not installed."
@@ -2490,11 +2414,7 @@ function Invoke-CapabilityRemovalWorkflow {
             $groupFailures = 0
             foreach ($capabilityName in $group.CapabilityNames) {
                 try {
-                    Invoke-DismFailsafe {
-                        Remove-WindowsCapability -Path $MountPath -Name $capabilityName -ErrorAction Stop
-                    } {
-                        & $script:NativeDismPath /image:$MountPath /Remove-Capability /CapabilityName:$capabilityName
-                    }
+                    Remove-WIDWindowsCapability -MountPath $MountPath -CapabilityName $capabilityName -DismPath $script:NativeDismPath -UseNativeDism:($useDISM -ieq 'yes')
                     $removedRecords++
                     Write-Log -msg "Removed capability '$($group.Name)' (internal capability identifier '$capabilityName')."
                 }
@@ -2633,7 +2553,7 @@ if ($buildNumber -ge 22000) {
 
             foreach ($candidate in $aiCandidates.Values) {
                 try {
-                    Invoke-DismFailsafe { Remove-ProvisionedAppxPackage -Path $installMountDir -PackageName $candidate.Name -ErrorAction Stop } { & $script:NativeDismPath /image:$installMountDir /Remove-ProvisionedAppxPackage /PackageName:$($candidate.Name) }
+                    Remove-WIDProvisionedAppxPackage -MountPath $installMountDir -PackageName $candidate.Name -DismPath $script:NativeDismPath -UseNativeDism:($useDISM -ieq 'yes')
 
                     $aiRemoved++
                     foreach ($patternIndex in $candidate.PatternIndexes) {
@@ -3147,7 +3067,7 @@ if ($DoDriverIntegrate) {
         Write-Log -msg "Driver source path verified: $driverSourcePath"
 
         Write-Host "Adding drivers to install.wim..." -ForegroundColor DarkGray
-        Invoke-DismFailsafe {Add-WindowsDriver -Path $installMountDir -Driver $driverSourcePath -Recurse -ForceUnsigned} {& $script:NativeDismPath /image:$installMountDir /Add-Driver /driver:$driverSourcePath /recurse /ForceUnsigned}
+        Add-WIDWindowsDriver -MountPath $installMountDir -DriverPath $driverSourcePath -DismPath $script:NativeDismPath -Recurse -ForceUnsigned -UseNativeDism:($useDISM -ieq 'yes')
         Write-Log -msg "Drivers added to install.wim"
     }
     catch {
@@ -3187,7 +3107,7 @@ else {
 # Unmounting and cleaning up the image
 Write-Host ("`n[INFO] Cleaning up image...") -ForegroundColor Cyan
 Write-Log -msg "Cleaning up image"
-Invoke-DismFailsafe {Repair-WindowsImage -Path $installMountDir -StartComponentCleanup -ResetBase} {& $script:NativeDismPath /image:$installMountDir /Cleanup-Image /StartComponentCleanup /ResetBase}
+Invoke-WIDComponentCleanup -MountPath $installMountDir -DismPath $script:NativeDismPath -StartComponentCleanup -ResetBase -UseNativeDism:($useDISM -ieq 'yes')
 
 Write-Host ("`n[INFO] Unmounting and Exporting image...") -ForegroundColor Cyan
 Write-Log -msg "Unmounting image"
@@ -3219,15 +3139,10 @@ if ($DoESDConvert) {
     Write-Host ("`n[INFO] Compressing image to esd...") -ForegroundColor Cyan
     Write-Log -msg "Compressing image to esd"
     try {
-        $process = Start-Process -FilePath $script:NativeDismPath -ArgumentList "/Export-Image /SourceImageFile:`"$destinationPath\sources\install.wim`" /SourceIndex:$sourceIndex /DestinationImageFile:`"$tempWimPath`" /Compress:Recovery /CheckIntegrity" -Wait -NoNewWindow -PassThru
-        if ($process.ExitCode -eq 0 -and (Test-Path $tempWimPath)) {
-            $exportSuccess = $true
-            Write-Host ("[OK] Compression completed") -ForegroundColor Green
-            Write-Log -msg "Compression completed"
-        } else {
-            Write-Host "Compression failed with exit code: $($process.ExitCode)" -ForegroundColor Red
-            Write-Log -msg "Compression failed with exit code: $($process.ExitCode)"
-        }
+        Export-WIDImage -SourceImagePath "$destinationPath\sources\install.wim" -SourceIndex $sourceIndex -DestinationImagePath $tempWimPath -CompressionType Recovery -DismPath $script:NativeDismPath -CheckIntegrity -UseNativeDism
+        $exportSuccess = $true
+        Write-Host ("[OK] Compression completed") -ForegroundColor Green
+        Write-Log -msg "Compression completed"
     } catch {
         Write-Host "Compression failed with error: $_" -ForegroundColor Red
         Write-Log -msg "Compression failed with error: $_"
@@ -3237,7 +3152,7 @@ else {
     Write-Host ("`n[INFO] Exporting image to wim...") -ForegroundColor Cyan
     Write-Log -msg "Exporting image to wim"
     try {
-        Invoke-DismFailsafe {Export-WindowsImage -SourceImagePath "$destinationPath\sources\install.wim" -SourceIndex $sourceIndex -DestinationImagePath $tempWimPath -CompressionType Maximum -CheckIntegrity} {& $script:NativeDismPath /Export-Image /SourceImageFile:$destinationPath\sources\install.wim /SourceIndex:$sourceIndex /DestinationImageFile:$tempWimPath /compress:max}
+        Export-WIDImage -SourceImagePath "$destinationPath\sources\install.wim" -SourceIndex $sourceIndex -DestinationImagePath $tempWimPath -CompressionType Maximum -DismPath $script:NativeDismPath -CheckIntegrity -UseNativeDism:($useDISM -ieq 'yes')
         if (Test-Path $tempWimPath) {
             $exportSuccess = $true
             Write-Host ("[OK] Export completed successfully") -ForegroundColor Green
@@ -3364,7 +3279,7 @@ if ($bootServicingRequested) {
             }
 
             Write-Host "Adding drivers to boot.wim..." -ForegroundColor DarkGray
-            Invoke-DismFailsafe {Add-WindowsDriver -Path $bootMountDir -Driver $driverSourcePath -Recurse -ForceUnsigned} {& $script:NativeDismPath /image:$bootMountDir /Add-Driver /driver:$driverSourcePath /recurse /ForceUnsigned}
+            Add-WIDWindowsDriver -MountPath $bootMountDir -DriverPath $driverSourcePath -DismPath $script:NativeDismPath -Recurse -ForceUnsigned -UseNativeDism:($useDISM -ieq 'yes')
             Write-Log -msg "Drivers added to boot.wim"
         }
     }
