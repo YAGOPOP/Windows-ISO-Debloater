@@ -137,14 +137,14 @@ function Assert-WIDMountState {
     return $mounts
 }
 
-function Invoke-WIDImageOperation {
+function Invoke-WIDServicingOperation {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)][scriptblock]$PowerShellCommand,
         [Parameter(Mandatory = $true)][string]$DismPath,
         [Parameter(Mandatory = $true)][string[]]$DismArguments,
-        [Parameter(Mandatory = $true)][scriptblock]$VerifyCompletion,
-        [Parameter(Mandatory = $true)][scriptblock]$VerifySafeToRetry,
+        [scriptblock]$VerifyCompletion,
+        [scriptblock]$VerifySafeToRetry,
         [Parameter(Mandatory = $true)][ValidateNotNullOrEmpty()][string]$Operation,
         [switch]$UseNativeDism,
         [switch]$AcceptCompletedPowerShellFailure
@@ -156,30 +156,55 @@ function Invoke-WIDImageOperation {
 
     $powerShellFailure = $null
     if (-not $UseNativeDism) {
+        $previousErrorActionPreference = $ErrorActionPreference
         try {
+            $ErrorActionPreference = 'Stop'
+            # Capture cmdlet output/errors, but do not capture the progress stream.
             $null = @(& $PowerShellCommand 2>&1)
         }
         catch {
             $powerShellFailure = $_
         }
-
-        try {
-            $powerShellOperationCompleted = [bool](& $VerifyCompletion)
-        }
-        catch {
-            throw "Unable to verify mount state after the PowerShell $Operation attempt. Native fallback was refused: $($_.Exception.Message)"
+        finally {
+            $ErrorActionPreference = $previousErrorActionPreference
         }
 
-        if ($powerShellOperationCompleted) {
-            if ($null -ne $powerShellFailure -and -not $AcceptCompletedPowerShellFailure) {
-                throw "PowerShell $Operation returned an error although DISM no longer reports the mount. The operation result cannot be confirmed; the script will not continue."
+        if ($null -eq $powerShellFailure) {
+            if ($null -ne $VerifyCompletion) {
+                try {
+                    $powerShellOperationCompleted = [bool](& $VerifyCompletion)
+                }
+                catch {
+                    throw "Unable to verify the result of PowerShell $Operation: $($_.Exception.Message)"
+                }
+
+                if (-not $powerShellOperationCompleted) {
+                    throw "PowerShell $Operation returned without establishing its expected postcondition. Native fallback was refused."
+                }
             }
 
             return
         }
 
-        if ($null -eq $powerShellFailure) {
-            throw "PowerShell $Operation returned without establishing the expected DISM mount state. Native fallback was refused."
+        if ($null -ne $VerifyCompletion) {
+            try {
+                $powerShellOperationCompleted = [bool](& $VerifyCompletion)
+            }
+            catch {
+                throw "Unable to verify state after the PowerShell $Operation attempt. Native fallback was refused: $($_.Exception.Message)"
+            }
+
+            if ($powerShellOperationCompleted) {
+                if ($AcceptCompletedPowerShellFailure) {
+                    return
+                }
+
+                throw "PowerShell $Operation reported an error, but its desired postcondition is already present. The operation result cannot be attributed safely; the script will not continue. Original error: $($powerShellFailure.Exception.Message)"
+            }
+        }
+
+        if ($null -eq $VerifySafeToRetry) {
+            throw "PowerShell $Operation failed and no operation-specific check can prove that a native retry is safe. Native fallback was refused. Original error: $($powerShellFailure.Exception.Message)"
         }
 
         try {
@@ -190,11 +215,11 @@ function Invoke-WIDImageOperation {
         }
 
         if (-not $safeToRetry) {
-            throw "PowerShell $Operation failed, and DISM state does not prove that retrying is safe. No native retry was attempted. Original error: $($powerShellFailure.Exception.Message)"
+            throw "PowerShell $Operation failed, and the current state does not prove that retrying is safe. No native retry was attempted. Original error: $($powerShellFailure.Exception.Message)"
         }
     }
 
-    # Run native DISM without capturing its streams so its live progress remains visible.
+    # Do not capture, merge, or pipe native DISM streams: its live console progress must remain visible.
     $previousErrorActionPreference = $ErrorActionPreference
     try {
         $ErrorActionPreference = 'Continue'
@@ -205,23 +230,26 @@ function Invoke-WIDImageOperation {
         $ErrorActionPreference = $previousErrorActionPreference
     }
 
-    try {
-        $operationCompleted = [bool](& $VerifyCompletion)
-    }
-    catch {
-        throw "Native DISM $Operation returned, but its final mount state cannot be verified. Exit code: $nativeExitCode. Manual inspection is required. $($_.Exception.Message)"
-    }
-
     if ($nativeExitCode -notin @(0, 3010)) {
-        throw "Native DISM $Operation failed with exit code $nativeExitCode. Expected final mount state reached: $operationCompleted."
+        throw "Native DISM $Operation failed with exit code $nativeExitCode."
     }
 
-    if (-not $operationCompleted) {
-        throw "Native DISM $Operation returned exit code $nativeExitCode but the expected mount state was not established."
+    if ($null -ne $VerifyCompletion) {
+        try {
+            $operationCompleted = [bool](& $VerifyCompletion)
+        }
+        catch {
+            throw "Native DISM $Operation returned exit code $nativeExitCode, but its final state cannot be verified. Manual inspection is required: $($_.Exception.Message)"
+        }
+
+        if (-not $operationCompleted) {
+            throw "Native DISM $Operation returned exit code $nativeExitCode but its expected postcondition was not established."
+        }
     }
 
     return
 }
+
 
 function Mount-WIDImage {
     [CmdletBinding()]
@@ -304,7 +332,7 @@ function Mount-WIDImage {
         return (@(Get-ChildItem -LiteralPath $MountPath -Force -ErrorAction Stop).Count -eq 0)
     }
 
-    Invoke-WIDImageOperation -PowerShellCommand $powerShellCommand -DismPath $DismPath -DismArguments $dismArguments -VerifyCompletion $verifyCompletion -VerifySafeToRetry $verifySafeToRetry -Operation "mount of '$ImagePath' (index $Index)" -UseNativeDism:$UseNativeDism -AcceptCompletedPowerShellFailure
+    Invoke-WIDServicingOperation -PowerShellCommand $powerShellCommand -DismPath $DismPath -DismArguments $dismArguments -VerifyCompletion $verifyCompletion -VerifySafeToRetry $verifySafeToRetry -Operation "mount of '$ImagePath' (index $Index)" -UseNativeDism:$UseNativeDism -AcceptCompletedPowerShellFailure
 }
 
 function Dismount-WIDImage {
@@ -367,8 +395,306 @@ function Dismount-WIDImage {
     }
 
     $acceptCompletedPowerShellFailure = ($Mode -eq 'Discard')
-    Invoke-WIDImageOperation -PowerShellCommand $powerShellCommand -DismPath $DismPath -DismArguments $dismArguments -VerifyCompletion $verifyCompletion -VerifySafeToRetry $verifySafeToRetry -Operation "$Mode dismount of '$normalizedMountPath'" -UseNativeDism:$UseNativeDism -AcceptCompletedPowerShellFailure:$acceptCompletedPowerShellFailure
+    Invoke-WIDServicingOperation -PowerShellCommand $powerShellCommand -DismPath $DismPath -DismArguments $dismArguments -VerifyCompletion $verifyCompletion -VerifySafeToRetry $verifySafeToRetry -Operation "$Mode dismount of '$normalizedMountPath'" -UseNativeDism:$UseNativeDism -AcceptCompletedPowerShellFailure:$acceptCompletedPowerShellFailure
 }
+
+
+function Get-WIDImageInfo {
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)][string]$ImagePath)
+
+    try {
+        $images = @(Get-WindowsImage -ImagePath $ImagePath -ErrorAction Stop)
+    }
+    catch {
+        throw "Unable to query image information for '$ImagePath': $($_.Exception.Message)"
+    }
+
+    if ($images.Count -eq 0) {
+        throw "No images were returned for '$ImagePath'."
+    }
+
+    return $images
+}
+
+function Get-WIDWindowsPackages {
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)][string]$MountPath)
+
+    try {
+        return @(Get-WindowsPackage -Path $MountPath -ErrorAction Stop)
+    }
+    catch {
+        throw "Unable to inventory Windows packages in '$MountPath': $($_.Exception.Message)"
+    }
+}
+
+function Get-WIDWindowsCapabilities {
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)][string]$MountPath)
+
+    try {
+        return @(Get-WindowsCapability -Path $MountPath -ErrorAction Stop)
+    }
+    catch {
+        throw "Unable to inventory Windows capabilities in '$MountPath': $($_.Exception.Message)"
+    }
+}
+
+function Get-WIDImageDetails {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$MountPath,
+        [Parameter(Mandatory = $true)][string]$DismPath
+    )
+
+    if (-not (Test-Path -LiteralPath $DismPath -PathType Leaf)) {
+        throw "The selected DISM executable is unavailable: '$DismPath'."
+    }
+
+    $output = @(& $DismPath "/Image:$MountPath" /Get-Intl /English 2>&1)
+    $exitCode = $LASTEXITCODE
+    if ($exitCode -ne 0) {
+        throw "DISM /Get-Intl failed for '$MountPath' with exit code $exitCode."
+    }
+
+    $text = $output | Out-String
+    $buildMatch = [regex]::Match($text, "Image Version: \d+\.\d+\.(\d+)\.\d+")
+    $languageMatch = [regex]::Match($text, "(?i)Default\s+system\s+UI\s+language\s*:\s*([a-z]{2}-[A-Z]{2})")
+
+    return [PSCustomObject]@{
+        BuildNumber = if ($buildMatch.Success) { $buildMatch.Groups[1].Value } else { $null }
+        Language = if ($languageMatch.Success) { $languageMatch.Groups[1].Value } else { $null }
+    }
+}
+
+function Export-WIDImage {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$SourceImagePath,
+        [Parameter(Mandatory = $true)][ValidateRange(1, 2147483647)][int]$SourceIndex,
+        [Parameter(Mandatory = $true)][string]$DestinationImagePath,
+        [ValidateSet('Fast', 'Maximum', 'None', 'Recovery')][string]$CompressionType = 'Maximum',
+        [Parameter(Mandatory = $true)][string]$DismPath,
+        [switch]$CheckIntegrity,
+        [switch]$UseNativeDism
+    )
+
+    if (-not (Test-Path -LiteralPath $SourceImagePath -PathType Leaf)) {
+        throw "Source image does not exist: '$SourceImagePath'."
+    }
+
+    $compressionArgument = switch ($CompressionType) {
+        'Fast' { 'fast' }
+        'Maximum' { 'max' }
+        'None' { 'none' }
+        'Recovery' { 'recovery' }
+    }
+
+    $dismArguments = @(
+        '/Export-Image',
+        "/SourceImageFile:$SourceImagePath",
+        "/SourceIndex:$SourceIndex",
+        "/DestinationImageFile:$DestinationImagePath",
+        "/Compress:$compressionArgument"
+    )
+    if ($CheckIntegrity) { $dismArguments += '/CheckIntegrity' }
+
+    $powerShellCommand = {
+        if ($CompressionType -eq 'Recovery') {
+            throw "Recovery compression is only supported through native DISM."
+        }
+
+        $parameters = @{
+            SourceImagePath = $SourceImagePath
+            SourceIndex = $SourceIndex
+            DestinationImagePath = $DestinationImagePath
+            CompressionType = $CompressionType
+            ErrorAction = 'Stop'
+        }
+        if ($CheckIntegrity) { $parameters.CheckIntegrity = $true }
+        Export-WindowsImage @parameters | Out-Null
+    }
+
+    $verifyCompletion = {
+        if (-not (Test-Path -LiteralPath $DestinationImagePath -PathType Leaf)) { return $false }
+        $destination = Get-Item -LiteralPath $DestinationImagePath -ErrorAction Stop
+        if ($destination.Length -le 0) { return $false }
+
+        try {
+            $images = @(Get-WindowsImage -ImagePath $DestinationImagePath -ErrorAction Stop)
+            return ($images.Count -gt 0)
+        }
+        catch {
+            return $false
+        }
+    }
+
+    $verifySafeToRetry = {
+        return (-not (Test-Path -LiteralPath $DestinationImagePath -PathType Leaf))
+    }
+
+    $nativeOnly = ($UseNativeDism -or $CompressionType -eq 'Recovery')
+    Invoke-WIDServicingOperation -PowerShellCommand $powerShellCommand -DismPath $DismPath -DismArguments $dismArguments -VerifyCompletion $verifyCompletion -VerifySafeToRetry $verifySafeToRetry -Operation "export of '$SourceImagePath' index $SourceIndex to '$DestinationImagePath'" -UseNativeDism:$nativeOnly -AcceptCompletedPowerShellFailure
+}
+
+function Remove-WIDProvisionedAppxPackage {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$MountPath,
+        [Parameter(Mandatory = $true)][string]$PackageName,
+        [Parameter(Mandatory = $true)][string]$DismPath,
+        [switch]$UseNativeDism
+    )
+
+    $powerShellCommand = {
+        Remove-ProvisionedAppxPackage -Path $MountPath -PackageName $PackageName -ErrorAction Stop | Out-Null
+    }
+    $dismArguments = @("/Image:$MountPath", '/Remove-ProvisionedAppxPackage', "/PackageName:$PackageName")
+
+    $verifyCompletion = {
+        $matches = @(Get-AppxProvisionedPackage -Path $MountPath -ErrorAction Stop | Where-Object {
+            [string]::Equals([string]$_.PackageName, $PackageName, [System.StringComparison]::OrdinalIgnoreCase)
+        })
+        return ($matches.Count -eq 0)
+    }
+    $verifySafeToRetry = {
+        $matches = @(Get-AppxProvisionedPackage -Path $MountPath -ErrorAction Stop | Where-Object {
+            [string]::Equals([string]$_.PackageName, $PackageName, [System.StringComparison]::OrdinalIgnoreCase)
+        })
+        return ($matches.Count -eq 1)
+    }
+
+    Invoke-WIDServicingOperation -PowerShellCommand $powerShellCommand -DismPath $DismPath -DismArguments $dismArguments -VerifyCompletion $verifyCompletion -VerifySafeToRetry $verifySafeToRetry -Operation "removal of provisioned AppX '$PackageName' from '$MountPath'" -UseNativeDism:$UseNativeDism -AcceptCompletedPowerShellFailure
+}
+
+function Remove-WIDWindowsPackage {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$MountPath,
+        [Parameter(Mandatory = $true)][string]$PackageName,
+        [Parameter(Mandatory = $true)][string]$DismPath,
+        [switch]$UseNativeDism
+    )
+
+    $powerShellCommand = {
+        Remove-WindowsPackage -Path $MountPath -PackageName $PackageName -ErrorAction Stop | Out-Null
+    }
+    $dismArguments = @("/Image:$MountPath", '/Remove-Package', "/PackageName:$PackageName")
+
+    $verifyCompletion = {
+        $matches = @(Get-WindowsPackage -Path $MountPath -ErrorAction Stop | Where-Object {
+            [string]::Equals([string]$_.PackageName, $PackageName, [System.StringComparison]::OrdinalIgnoreCase
+            )
+        })
+        if ($matches.Count -eq 0) { return $true }
+        return (@($matches | Where-Object { ([string]$_.PackageState).Trim() -ieq 'Installed' }).Count -eq 0)
+    }
+    $verifySafeToRetry = {
+        $matches = @(Get-WindowsPackage -Path $MountPath -ErrorAction Stop | Where-Object {
+            [string]::Equals([string]$_.PackageName, $PackageName, [System.StringComparison]::OrdinalIgnoreCase)
+        })
+        return ($matches.Count -eq 1 -and ([string]$matches[0].PackageState).Trim() -ieq 'Installed')
+    }
+
+    Invoke-WIDServicingOperation -PowerShellCommand $powerShellCommand -DismPath $DismPath -DismArguments $dismArguments -VerifyCompletion $verifyCompletion -VerifySafeToRetry $verifySafeToRetry -Operation "removal of Windows package '$PackageName' from '$MountPath'" -UseNativeDism:$UseNativeDism -AcceptCompletedPowerShellFailure
+}
+
+function Remove-WIDWindowsCapability {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$MountPath,
+        [Parameter(Mandatory = $true)][string]$CapabilityName,
+        [Parameter(Mandatory = $true)][string]$DismPath,
+        [switch]$UseNativeDism
+    )
+
+    $powerShellCommand = {
+        Remove-WindowsCapability -Path $MountPath -Name $CapabilityName -ErrorAction Stop | Out-Null
+    }
+    $dismArguments = @("/Image:$MountPath", '/Remove-Capability', "/CapabilityName:$CapabilityName")
+
+    $verifyCompletion = {
+        $matches = @(Get-WindowsCapability -Path $MountPath -ErrorAction Stop | Where-Object {
+            [string]::Equals([string]$_.Name, $CapabilityName, [System.StringComparison]::OrdinalIgnoreCase)
+        })
+        if ($matches.Count -eq 0) { return $true }
+        return (@($matches | Where-Object { ([string]$_.State).Trim() -ieq 'Installed' }).Count -eq 0)
+    }
+    $verifySafeToRetry = {
+        $matches = @(Get-WindowsCapability -Path $MountPath -ErrorAction Stop | Where-Object {
+            [string]::Equals([string]$_.Name, $CapabilityName, [System.StringComparison]::OrdinalIgnoreCase)
+        })
+        return ($matches.Count -eq 1 -and ([string]$matches[0].State).Trim() -ieq 'Installed')
+    }
+
+    Invoke-WIDServicingOperation -PowerShellCommand $powerShellCommand -DismPath $DismPath -DismArguments $dismArguments -VerifyCompletion $verifyCompletion -VerifySafeToRetry $verifySafeToRetry -Operation "removal of Windows capability '$CapabilityName' from '$MountPath'" -UseNativeDism:$UseNativeDism -AcceptCompletedPowerShellFailure
+}
+
+function Add-WIDWindowsDriver {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$MountPath,
+        [Parameter(Mandatory = $true)][string]$DriverPath,
+        [Parameter(Mandatory = $true)][string]$DismPath,
+        [switch]$Recurse,
+        [switch]$ForceUnsigned,
+        [switch]$UseNativeDism
+    )
+
+    $powerShellCommand = {
+        $parameters = @{
+            Path = $MountPath
+            Driver = $DriverPath
+            ErrorAction = 'Stop'
+        }
+        if ($Recurse) { $parameters.Recurse = $true }
+        if ($ForceUnsigned) { $parameters.ForceUnsigned = $true }
+        Add-WindowsDriver @parameters | Out-Null
+    }
+
+    $dismArguments = @("/Image:$MountPath", '/Add-Driver', "/Driver:$DriverPath")
+    if ($Recurse) { $dismArguments += '/Recurse' }
+    if ($ForceUnsigned) { $dismArguments += '/ForceUnsigned' }
+
+    # A failed driver integration can have partially updated the driver store.
+    # Without a reliable per-INF postcondition, do not automatically retry it.
+    Invoke-WIDServicingOperation -PowerShellCommand $powerShellCommand -DismPath $DismPath -DismArguments $dismArguments -Operation "driver integration from '$DriverPath' into '$MountPath'" -UseNativeDism:$UseNativeDism
+}
+
+function Invoke-WIDComponentCleanup {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$MountPath,
+        [Parameter(Mandatory = $true)][string]$DismPath,
+        [switch]$StartComponentCleanup,
+        [switch]$ResetBase,
+        [switch]$UseNativeDism
+    )
+
+    if ($ResetBase -and -not $StartComponentCleanup) {
+        throw "ResetBase requires StartComponentCleanup."
+    }
+
+    $powerShellCommand = {
+        $parameters = @{
+            Path = $MountPath
+            ErrorAction = 'Stop'
+        }
+        if ($StartComponentCleanup) { $parameters.StartComponentCleanup = $true }
+        if ($ResetBase) { $parameters.ResetBase = $true }
+        Repair-WindowsImage @parameters | Out-Null
+    }
+
+    $dismArguments = @("/Image:$MountPath", '/Cleanup-Image')
+    if ($StartComponentCleanup) { $dismArguments += '/StartComponentCleanup' }
+    if ($ResetBase) { $dismArguments += '/ResetBase' }
+
+    # Cleanup may partially change the component store before a cmdlet error.
+    # Do not replay an operation whose intermediate state cannot be queried reliably.
+    Invoke-WIDServicingOperation -PowerShellCommand $powerShellCommand -DismPath $DismPath -DismArguments $dismArguments -Operation "component cleanup of '$MountPath'" -UseNativeDism:$UseNativeDism
+}
+
 
 function Test-WIDImage {
     [CmdletBinding()]
@@ -384,7 +710,7 @@ function Test-WIDImage {
     }
 
     try {
-        $imageInfo = @(Get-WindowsImage -ImagePath $ImagePath -ErrorAction Stop)
+        $imageInfo = @(Get-WIDImageInfo -ImagePath $ImagePath)
     }
     catch {
         throw "WIM validation failed for '$ImagePath': $($_.Exception.Message)"
@@ -461,4 +787,4 @@ function Remove-WIDMountDirectory {
     Remove-Item -LiteralPath $MountPath -Force -ErrorAction Stop
 }
 
-Export-ModuleMember -Function Get-WIDRegisteredMounts, Assert-WIDMountState, Invoke-WIDImageOperation, Mount-WIDImage, Dismount-WIDImage, Test-WIDImage, Remove-WIDMountDirectory
+Export-ModuleMember -Function Get-WIDRegisteredMounts, Assert-WIDMountState, Invoke-WIDServicingOperation, Mount-WIDImage, Dismount-WIDImage, Get-WIDImageInfo, Get-WIDWindowsPackages, Get-WIDWindowsCapabilities, Get-WIDImageDetails, Export-WIDImage, Remove-WIDProvisionedAppxPackage, Remove-WIDWindowsPackage, Remove-WIDWindowsCapability, Add-WIDWindowsDriver, Invoke-WIDComponentCleanup, Test-WIDImage, Remove-WIDMountDirectory
