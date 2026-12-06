@@ -548,7 +548,7 @@ function Remove-WIDProvisionedAppxPackage {
     )
 
     $powerShellCommand = {
-        Remove-ProvisionedAppxPackage -Path $MountPath -PackageName $PackageName -ErrorAction Stop | Out-Null
+        Remove-AppxProvisionedPackage -Path $MountPath -PackageName $PackageName -ErrorAction Stop | Out-Null
     }
     $dismArguments = @("/Image:$MountPath", '/Remove-ProvisionedAppxPackage', "/PackageName:$PackageName")
 
