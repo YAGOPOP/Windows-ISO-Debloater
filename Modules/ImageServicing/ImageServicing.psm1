@@ -532,7 +532,7 @@ function Export-WIDImage {
         if ($destination.Length -le 0) { return $false }
 
         try {
-            $images = @(Get-WindowsImage -ImagePath $DestinationImagePath -ErrorAction Stop)
+            $images = @(Get-WIDImageInfo -ImagePath $DestinationImagePath)
             return ($images.Count -gt 0)
         }
         catch {
@@ -597,8 +597,7 @@ function Remove-WIDWindowsPackage {
             [string]::Equals([string]$_.PackageName, $PackageName, [System.StringComparison]::OrdinalIgnoreCase
             )
         })
-        if ($matches.Count -eq 0) { return $true }
-        return (@($matches | Where-Object { ([string]$_.PackageState).Trim() -ieq 'Installed' }).Count -eq 0)
+        return ($matches.Count -eq 0)
     }
     $verifySafeToRetry = {
         $matches = @(Get-WindowsPackage -Path $MountPath -ErrorAction Stop | Where-Object {
@@ -629,7 +628,7 @@ function Remove-WIDWindowsCapability {
             [string]::Equals([string]$_.Name, $CapabilityName, [System.StringComparison]::OrdinalIgnoreCase)
         })
         if ($matches.Count -eq 0) { return $true }
-        return (@($matches | Where-Object { ([string]$_.State).Trim() -ieq 'Installed' }).Count -eq 0)
+        return ($matches.Count -eq 1 -and ([string]$matches[0].State).Trim() -ieq 'NotPresent')
     }
     $verifySafeToRetry = {
         $matches = @(Get-WindowsCapability -Path $MountPath -ErrorAction Stop | Where-Object {
