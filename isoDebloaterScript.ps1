@@ -398,7 +398,7 @@ function Get-ImageIndex {
         $images = @(
             foreach ($image in $imageInfo) {
                 if ($null -eq $image.ImageIndex -or [string]::IsNullOrWhiteSpace([string]$image.ImageName)) {
-                    throw "Get-WindowsImage returned incomplete image metadata for: $ImagePath"
+                    throw "ImageServicing returned incomplete image metadata for: $ImagePath"
                 }
 
                 [PSCustomObject]@{
@@ -1110,7 +1110,7 @@ function Invoke-AppxRemovalWorkflow {
         Write-Host ([Environment]::NewLine + "[INFO] Inventorying provisioned AppX applications...") -ForegroundColor Cyan
         Write-Log -msg "Inventorying provisioned AppX applications"
 
-        $inventory = @(Get-ProvisionedAppxPackage -Path $MountPath -ErrorAction Stop)
+        $inventory = @(Get-WIDProvisionedAppxPackages -MountPath $MountPath)
         Write-Log -msg "Provisioned AppX inventory contains $($inventory.Count) package records."
         if ($inventory.Count -eq 0) {
             Write-Host "  No provisioned AppX applications were found." -ForegroundColor Yellow
@@ -2499,7 +2499,7 @@ if ($buildNumber -ge 22000) {
         # against the same object inventory.
         $aiInventoryAvailable = $true
         try {
-            $aiInventory = @(Get-ProvisionedAppxPackage -Path $installMountDir -ErrorAction Stop)
+            $aiInventory = @(Get-WIDProvisionedAppxPackages -MountPath $installMountDir)
             Write-Log -msg "Enumerated $($aiInventory.Count) provisioned AppX objects for AI component matching."
         }
         catch {
