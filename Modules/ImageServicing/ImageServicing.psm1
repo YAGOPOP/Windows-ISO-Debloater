@@ -175,7 +175,7 @@ function Invoke-WIDImageOperation {
                 throw "PowerShell $Operation returned an error although DISM no longer reports the mount. The operation result cannot be confirmed; the script will not continue."
             }
 
-            return $true
+            return
         }
 
         if ($null -eq $powerShellFailure) {
@@ -220,7 +220,7 @@ function Invoke-WIDImageOperation {
         throw "Native DISM $Operation returned exit code $nativeExitCode but the expected mount state was not established."
     }
 
-    return $true
+    return
 }
 
 function Mount-WIDImage {
@@ -304,7 +304,7 @@ function Mount-WIDImage {
         return (@(Get-ChildItem -LiteralPath $MountPath -Force -ErrorAction Stop).Count -eq 0)
     }
 
-    Invoke-WIDImageOperation -PowerShellCommand $powerShellCommand -DismPath $DismPath -DismArguments $dismArguments -VerifyCompletion $verifyCompletion -VerifySafeToRetry $verifySafeToRetry -Operation "mount of '$ImagePath' (index $Index)" -UseNativeDism:$UseNativeDism -AcceptCompletedPowerShellFailure | Out-Null
+    Invoke-WIDImageOperation -PowerShellCommand $powerShellCommand -DismPath $DismPath -DismArguments $dismArguments -VerifyCompletion $verifyCompletion -VerifySafeToRetry $verifySafeToRetry -Operation "mount of '$ImagePath' (index $Index)" -UseNativeDism:$UseNativeDism -AcceptCompletedPowerShellFailure
 }
 
 function Dismount-WIDImage {
@@ -367,7 +367,7 @@ function Dismount-WIDImage {
     }
 
     $acceptCompletedPowerShellFailure = ($Mode -eq 'Discard')
-    Invoke-WIDImageOperation -PowerShellCommand $powerShellCommand -DismPath $DismPath -DismArguments $dismArguments -VerifyCompletion $verifyCompletion -VerifySafeToRetry $verifySafeToRetry -Operation "$Mode dismount of '$normalizedMountPath'" -UseNativeDism:$UseNativeDism -AcceptCompletedPowerShellFailure:$acceptCompletedPowerShellFailure | Out-Null
+    Invoke-WIDImageOperation -PowerShellCommand $powerShellCommand -DismPath $DismPath -DismArguments $dismArguments -VerifyCompletion $verifyCompletion -VerifySafeToRetry $verifySafeToRetry -Operation "$Mode dismount of '$normalizedMountPath'" -UseNativeDism:$UseNativeDism -AcceptCompletedPowerShellFailure:$acceptCompletedPowerShellFailure
 }
 
 function Test-WIDImage {
