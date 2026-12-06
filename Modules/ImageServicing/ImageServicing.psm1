@@ -145,6 +145,7 @@ function Invoke-WIDServicingOperation {
         [Parameter(Mandatory = $true)][string[]]$DismArguments,
         [scriptblock]$VerifyCompletion,
         [scriptblock]$VerifySafeToRetry,
+        [string]$PowerShellCommandName,
         [Parameter(Mandatory = $true)][ValidateNotNullOrEmpty()][string]$Operation,
         [switch]$UseNativeDism,
         [switch]$AcceptCompletedPowerShellFailure
@@ -152,6 +153,15 @@ function Invoke-WIDServicingOperation {
 
     if (-not (Test-Path -LiteralPath $DismPath -PathType Leaf)) {
         throw "The selected DISM executable is unavailable: '$DismPath'."
+    }
+
+    # Resolve the cmdlet before running it. A missing cmdlet means no operation
+    # was attempted, so switching to native DISM is safe even for non-idempotent work.
+    if (-not $UseNativeDism -and
+        -not [string]::IsNullOrWhiteSpace($PowerShellCommandName) -and
+        $null -eq (Get-Command -Name $PowerShellCommandName -ErrorAction SilentlyContinue)) {
+        Write-Verbose "PowerShell cmdlet '$PowerShellCommandName' is unavailable; using native DISM."
+        $UseNativeDism = $true
     }
 
     $powerShellFailure = $null
@@ -332,7 +342,7 @@ function Mount-WIDImage {
         return (@(Get-ChildItem -LiteralPath $MountPath -Force -ErrorAction Stop).Count -eq 0)
     }
 
-    Invoke-WIDServicingOperation -PowerShellCommand $powerShellCommand -DismPath $DismPath -DismArguments $dismArguments -VerifyCompletion $verifyCompletion -VerifySafeToRetry $verifySafeToRetry -Operation "mount of '$ImagePath' (index $Index)" -UseNativeDism:$UseNativeDism -AcceptCompletedPowerShellFailure
+    Invoke-WIDServicingOperation -PowerShellCommand $powerShellCommand -DismPath $DismPath -DismArguments $dismArguments -VerifyCompletion $verifyCompletion -VerifySafeToRetry $verifySafeToRetry -PowerShellCommandName 'Mount-WindowsImage' -Operation "mount of '$ImagePath' (index $Index)" -UseNativeDism:$UseNativeDism -AcceptCompletedPowerShellFailure
 }
 
 function Dismount-WIDImage {
@@ -395,7 +405,7 @@ function Dismount-WIDImage {
     }
 
     $acceptCompletedPowerShellFailure = ($Mode -eq 'Discard')
-    Invoke-WIDServicingOperation -PowerShellCommand $powerShellCommand -DismPath $DismPath -DismArguments $dismArguments -VerifyCompletion $verifyCompletion -VerifySafeToRetry $verifySafeToRetry -Operation "$Mode dismount of '$normalizedMountPath'" -UseNativeDism:$UseNativeDism -AcceptCompletedPowerShellFailure:$acceptCompletedPowerShellFailure
+    Invoke-WIDServicingOperation -PowerShellCommand $powerShellCommand -DismPath $DismPath -DismArguments $dismArguments -VerifyCompletion $verifyCompletion -VerifySafeToRetry $verifySafeToRetry -PowerShellCommandName 'Dismount-WindowsImage' -Operation "$Mode dismount of '$normalizedMountPath'" -UseNativeDism:$UseNativeDism -AcceptCompletedPowerShellFailure:$acceptCompletedPowerShellFailure
 }
 
 
@@ -535,7 +545,7 @@ function Export-WIDImage {
     }
 
     $nativeOnly = ($UseNativeDism -or $CompressionType -eq 'Recovery')
-    Invoke-WIDServicingOperation -PowerShellCommand $powerShellCommand -DismPath $DismPath -DismArguments $dismArguments -VerifyCompletion $verifyCompletion -VerifySafeToRetry $verifySafeToRetry -Operation "export of '$SourceImagePath' index $SourceIndex to '$DestinationImagePath'" -UseNativeDism:$nativeOnly -AcceptCompletedPowerShellFailure
+    Invoke-WIDServicingOperation -PowerShellCommand $powerShellCommand -DismPath $DismPath -DismArguments $dismArguments -VerifyCompletion $verifyCompletion -VerifySafeToRetry $verifySafeToRetry -PowerShellCommandName 'Export-WindowsImage' -Operation "export of '$SourceImagePath' index $SourceIndex to '$DestinationImagePath'" -UseNativeDism:$nativeOnly -AcceptCompletedPowerShellFailure
 }
 
 function Remove-WIDProvisionedAppxPackage {
@@ -565,7 +575,7 @@ function Remove-WIDProvisionedAppxPackage {
         return ($matches.Count -eq 1)
     }
 
-    Invoke-WIDServicingOperation -PowerShellCommand $powerShellCommand -DismPath $DismPath -DismArguments $dismArguments -VerifyCompletion $verifyCompletion -VerifySafeToRetry $verifySafeToRetry -Operation "removal of provisioned AppX '$PackageName' from '$MountPath'" -UseNativeDism:$UseNativeDism -AcceptCompletedPowerShellFailure
+    Invoke-WIDServicingOperation -PowerShellCommand $powerShellCommand -DismPath $DismPath -DismArguments $dismArguments -VerifyCompletion $verifyCompletion -VerifySafeToRetry $verifySafeToRetry -PowerShellCommandName 'Remove-AppxProvisionedPackage' -Operation "removal of provisioned AppX '$PackageName' from '$MountPath'" -UseNativeDism:$UseNativeDism -AcceptCompletedPowerShellFailure
 }
 
 function Remove-WIDWindowsPackage {
@@ -597,7 +607,7 @@ function Remove-WIDWindowsPackage {
         return ($matches.Count -eq 1 -and ([string]$matches[0].PackageState).Trim() -ieq 'Installed')
     }
 
-    Invoke-WIDServicingOperation -PowerShellCommand $powerShellCommand -DismPath $DismPath -DismArguments $dismArguments -VerifyCompletion $verifyCompletion -VerifySafeToRetry $verifySafeToRetry -Operation "removal of Windows package '$PackageName' from '$MountPath'" -UseNativeDism:$UseNativeDism -AcceptCompletedPowerShellFailure
+    Invoke-WIDServicingOperation -PowerShellCommand $powerShellCommand -DismPath $DismPath -DismArguments $dismArguments -VerifyCompletion $verifyCompletion -VerifySafeToRetry $verifySafeToRetry -PowerShellCommandName 'Remove-WindowsPackage' -Operation "removal of Windows package '$PackageName' from '$MountPath'" -UseNativeDism:$UseNativeDism -AcceptCompletedPowerShellFailure
 }
 
 function Remove-WIDWindowsCapability {
@@ -628,7 +638,7 @@ function Remove-WIDWindowsCapability {
         return ($matches.Count -eq 1 -and ([string]$matches[0].State).Trim() -ieq 'Installed')
     }
 
-    Invoke-WIDServicingOperation -PowerShellCommand $powerShellCommand -DismPath $DismPath -DismArguments $dismArguments -VerifyCompletion $verifyCompletion -VerifySafeToRetry $verifySafeToRetry -Operation "removal of Windows capability '$CapabilityName' from '$MountPath'" -UseNativeDism:$UseNativeDism -AcceptCompletedPowerShellFailure
+    Invoke-WIDServicingOperation -PowerShellCommand $powerShellCommand -DismPath $DismPath -DismArguments $dismArguments -VerifyCompletion $verifyCompletion -VerifySafeToRetry $verifySafeToRetry -PowerShellCommandName 'Remove-WindowsCapability' -Operation "removal of Windows capability '$CapabilityName' from '$MountPath'" -UseNativeDism:$UseNativeDism -AcceptCompletedPowerShellFailure
 }
 
 function Add-WIDWindowsDriver {
@@ -659,7 +669,7 @@ function Add-WIDWindowsDriver {
 
     # A failed driver integration can have partially updated the driver store.
     # Without a reliable per-INF postcondition, do not automatically retry it.
-    Invoke-WIDServicingOperation -PowerShellCommand $powerShellCommand -DismPath $DismPath -DismArguments $dismArguments -Operation "driver integration from '$DriverPath' into '$MountPath'" -UseNativeDism:$UseNativeDism
+    Invoke-WIDServicingOperation -PowerShellCommand $powerShellCommand -DismPath $DismPath -DismArguments $dismArguments -PowerShellCommandName 'Add-WindowsDriver' -Operation "driver integration from '$DriverPath' into '$MountPath'" -UseNativeDism:$UseNativeDism
 }
 
 function Invoke-WIDComponentCleanup {
@@ -692,7 +702,7 @@ function Invoke-WIDComponentCleanup {
 
     # Cleanup may partially change the component store before a cmdlet error.
     # Do not replay an operation whose intermediate state cannot be queried reliably.
-    Invoke-WIDServicingOperation -PowerShellCommand $powerShellCommand -DismPath $DismPath -DismArguments $dismArguments -Operation "component cleanup of '$MountPath'" -UseNativeDism:$UseNativeDism
+    Invoke-WIDServicingOperation -PowerShellCommand $powerShellCommand -DismPath $DismPath -DismArguments $dismArguments -PowerShellCommandName 'Repair-WindowsImage' -Operation "component cleanup of '$MountPath'" -UseNativeDism:$UseNativeDism
 }
 
 
