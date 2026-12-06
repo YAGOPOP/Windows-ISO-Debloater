@@ -175,7 +175,7 @@ function Invoke-WIDServicingOperation {
                     $powerShellOperationCompleted = [bool](& $VerifyCompletion)
                 }
                 catch {
-                    throw "Unable to verify the result of PowerShell $Operation: $($_.Exception.Message)"
+                    throw "Unable to verify the result of PowerShell ${Operation}: $($_.Exception.Message)"
                 }
 
                 if (-not $powerShellOperationCompleted) {
