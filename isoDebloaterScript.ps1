@@ -3275,12 +3275,12 @@ if ($exportSuccess) {
 
 # Validate the exported install.wim before allowing any later servicing or ISO creation.
 try {
-    $wimPath = @(Test-WIDImage -ImagePath (Join-Path $destinationPath "sourcesinstall.wim"))
+    $wimPath = @(Test-WIDImage -ImagePath (Join-Path $destinationPath 'sources\install.wim'))
     Write-Host ("[OK] WIM file validation successful: $($wimPath.Count) images found") -ForegroundColor Green
     Write-Log -msg "WIM validation passed: $($wimPath.Count) image(s) found"
 
     # Preserve the existing post-export filesystem sync and settling delay.
-    [System.IO.File]::OpenWrite((Join-Path $destinationPath "sourcesinstall.wim")).Close()
+    [System.IO.File]::OpenWrite((Join-Path $destinationPath 'sources\install.wim')).Close()
     Start-Sleep -Seconds 3
 }
 catch {
