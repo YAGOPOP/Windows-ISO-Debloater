@@ -427,6 +427,18 @@ function Get-WIDImageInfo {
     return $images
 }
 
+function Get-WIDProvisionedAppxPackages {
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)][string]$MountPath)
+
+    try {
+        return @(Get-AppxProvisionedPackage -Path $MountPath -ErrorAction Stop)
+    }
+    catch {
+        throw "Unable to inventory provisioned AppX packages in '$MountPath': $($_.Exception.Message)"
+    }
+}
+
 function Get-WIDWindowsPackages {
     [CmdletBinding()]
     param([Parameter(Mandatory = $true)][string]$MountPath)
@@ -797,4 +809,4 @@ function Remove-WIDMountDirectory {
     Remove-Item -LiteralPath $MountPath -Force -ErrorAction Stop
 }
 
-Export-ModuleMember -Function Get-WIDRegisteredMounts, Assert-WIDMountState, Invoke-WIDServicingOperation, Mount-WIDImage, Dismount-WIDImage, Get-WIDImageInfo, Get-WIDWindowsPackages, Get-WIDWindowsCapabilities, Get-WIDImageDetails, Export-WIDImage, Remove-WIDProvisionedAppxPackage, Remove-WIDWindowsPackage, Remove-WIDWindowsCapability, Add-WIDWindowsDriver, Invoke-WIDComponentCleanup, Test-WIDImage, Remove-WIDMountDirectory
+Export-ModuleMember -Function Get-WIDRegisteredMounts, Assert-WIDMountState, Invoke-WIDServicingOperation, Mount-WIDImage, Dismount-WIDImage, Get-WIDImageInfo, Get-WIDProvisionedAppxPackages, Get-WIDWindowsPackages, Get-WIDWindowsCapabilities, Get-WIDImageDetails, Export-WIDImage, Remove-WIDProvisionedAppxPackage, Remove-WIDWindowsPackage, Remove-WIDWindowsCapability, Add-WIDWindowsDriver, Invoke-WIDComponentCleanup, Test-WIDImage, Remove-WIDMountDirectory
