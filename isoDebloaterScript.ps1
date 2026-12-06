@@ -1115,7 +1115,7 @@ function Invoke-AppxRemovalWorkflow {
         if ($inventory.Count -eq 0) {
             Write-Host "  No provisioned AppX applications were found." -ForegroundColor Yellow
             Write-Log -msg "No provisioned AppX packages found; AppX removal skipped."
-            return $false
+            return
         }
 
         $catalogPath = Resolve-AppxDataFile -RelativePath "Data/AppXCatalog.json"
@@ -1227,7 +1227,7 @@ function Invoke-AppxRemovalWorkflow {
         if ($groups.Count -eq 0) {
             Write-Host "  No AppX records with usable identifiers were found; nothing will be removed." -ForegroundColor Yellow
             Write-Log -msg "No AppX records with usable DisplayName and PackageName; AppX removal skipped."
-            return $false
+            return
         }
 
         $mode = Resolve-AppxMode -RequestedMode $AppxMode -ProfilePath $AppxProfilePath
@@ -1241,7 +1241,7 @@ function Invoke-AppxRemovalWorkflow {
             if ($null -eq $selection) {
                 Write-Host "  AppX selection cancelled; no AppX packages were removed." -ForegroundColor Yellow
                 Write-Log -msg "Interactive AppX selection cancelled."
-                return $false
+                return
             }
             $keepIds = @($selection.Keep)
             $removeIds = @($selection.Remove)
@@ -1261,7 +1261,7 @@ function Invoke-AppxRemovalWorkflow {
                 if (-not $profilePath) {
                     Write-Host "  No AppX profile selected; no AppX packages were removed." -ForegroundColor Yellow
                     Write-Log -msg "Custom AppX profile selection cancelled."
-                    return $false
+                    return
                 }
                 if (-not [System.IO.Path]::IsPathRooted($profilePath)) {
                     $profilePath = Join-Path -Path (Get-Location).Path -ChildPath $profilePath
@@ -1337,7 +1337,7 @@ function Invoke-AppxRemovalWorkflow {
         if ($removalPlan.Count -eq 0) {
             Write-Host "  No AppX applications are selected for removal." -ForegroundColor Green
             Write-Log -msg "AppX removal plan is empty."
-            return $true
+            return
         }
 
         Write-Host ([Environment]::NewLine + "  AppX removal preview:") -ForegroundColor Yellow
@@ -1350,7 +1350,7 @@ function Invoke-AppxRemovalWorkflow {
             if (-not $confirm) {
                 Write-Host "  AppX removal skipped by user." -ForegroundColor Yellow
                 Write-Log -msg "AppX removal plan declined by user."
-                return $false
+                return
             }
         }
 
@@ -1394,12 +1394,12 @@ function Invoke-AppxRemovalWorkflow {
 
         Write-Host ([Environment]::NewLine + ("[INFO] AppX result: {0} applications removed/partially removed; {1} failed; {2} package records removed; {3} package records failed." -f $removedApps, $failedApps, $removedRecords, $failedRecords)) -ForegroundColor Cyan
         Write-Log -msg "AppX removal summary: $removedApps app groups fully removed; $failedApps app groups had failures; $removedRecords package records removed; $failedRecords package records failed."
-        return ($failedApps -eq 0)
+        return
     }
     catch {
         Write-Host "[ERROR] AppX workflow failed; AppX removal was not completed: $($_.Exception.Message)" -ForegroundColor Red
         Write-Log -msg "AppX workflow failed: $($_.Exception.Message)"
-        return $false
+        return
     }
 }
 
@@ -1890,7 +1890,7 @@ function Invoke-WindowsPackageRemovalWorkflow {
         if ($allPackages.Count -eq 0) {
             Write-Host "  No Windows package records were returned by DISM." -ForegroundColor Yellow
             Write-Log -msg "Windows package inventory was empty; package removal skipped."
-            return $true
+            return
         }
 
         $catalogPath = Resolve-WindowsPackageDataFile -RelativePath "Data/WindowsPackageCatalog.json"
@@ -1997,7 +1997,7 @@ function Invoke-WindowsPackageRemovalWorkflow {
         if ($groups.Count -eq 0) {
             Write-Host "  No catalogued Installed Windows packages are eligible for removal." -ForegroundColor Yellow
             Write-Log -msg "No catalogued Installed Windows package groups found; removal skipped."
-            return $true
+            return
         }
 
         $mode = Resolve-WindowsPackagesMode -RequestedMode $WindowsPackagesMode -ProfilePath $WindowsPackagesProfilePath
@@ -2010,7 +2010,7 @@ function Invoke-WindowsPackageRemovalWorkflow {
             if ($null -eq $selection) {
                 Write-Host "  Windows package selection cancelled; no packages were removed." -ForegroundColor Yellow
                 Write-Log -msg "Interactive Windows package selection cancelled."
-                return $false
+                return
             }
             $keepIds = @($selection.Keep)
             if ($selection.SavedProfilePath) {
@@ -2029,7 +2029,7 @@ function Invoke-WindowsPackageRemovalWorkflow {
                 if (-not $profilePath) {
                     Write-Host "  No Windows package profile selected; no packages were removed." -ForegroundColor Yellow
                     Write-Log -msg "Custom Windows package profile selection cancelled."
-                    return $false
+                    return
                 }
                 if (-not [System.IO.Path]::IsPathRooted($profilePath)) {
                     $profilePath = Join-Path -Path (Get-Location).Path -ChildPath $profilePath
@@ -2080,7 +2080,7 @@ function Invoke-WindowsPackageRemovalWorkflow {
         if ($removalPlan.Count -eq 0) {
             Write-Host "  No Windows packages are selected for removal." -ForegroundColor Green
             Write-Log -msg "Windows package removal plan is empty."
-            return $true
+            return
         }
 
         Write-Host ([Environment]::NewLine + "  Windows package removal preview:") -ForegroundColor Yellow
@@ -2094,7 +2094,7 @@ function Invoke-WindowsPackageRemovalWorkflow {
             if (-not $confirm) {
                 Write-Host "  Windows package removal skipped by user." -ForegroundColor Yellow
                 Write-Log -msg "Windows package removal plan declined by user."
-                return $false
+                return
             }
         }
 
@@ -2146,12 +2146,12 @@ function Invoke-WindowsPackageRemovalWorkflow {
 
         Write-Host ([Environment]::NewLine + ("[INFO] Windows package result: {0} groups removed; {1} partial; {2} failed; {3} package records removed; {4} failed." -f $removedGroups, $partialGroups, $failedGroups, $removedRecords, $failedRecords)) -ForegroundColor Cyan
         Write-Log -msg "Windows package removal summary: $removedGroups groups removed; $partialGroups partial; $failedGroups failed; $removedRecords records removed; $failedRecords records failed."
-        return ($failedGroups -eq 0 -and $partialGroups -eq 0)
+        return
     }
     catch {
         Write-Host "[ERROR] Windows package workflow failed; package removal was not completed: $($_.Exception.Message)" -ForegroundColor Red
         Write-Log -msg "Windows package workflow failed: $($_.Exception.Message)"
-        return $false
+        return
     }
 }
 
@@ -2172,7 +2172,7 @@ function Invoke-CapabilityRemovalWorkflow {
         if ($inventory.Count -eq 0) {
             Write-Host "  No installed Windows capabilities were found." -ForegroundColor Yellow
             Write-Log -msg "No installed capabilities found; capability removal skipped."
-            return $true
+            return
         }
 
         $catalogPath = Resolve-CapabilityDataFile -RelativePath "Data/CapabilityCatalog.json"
@@ -2271,7 +2271,7 @@ function Invoke-CapabilityRemovalWorkflow {
         if ($groups.Count -eq 0) {
             Write-Host "  No installed capability records with usable identifiers were found; nothing will be removed." -ForegroundColor Yellow
             Write-Log -msg "No installed capabilities with usable Name values; capability removal skipped."
-            return $true
+            return
         }
 
         $mode = Resolve-CapabilitiesMode -RequestedMode $CapabilitiesMode -ProfilePath $CapabilitiesProfilePath
@@ -2285,7 +2285,7 @@ function Invoke-CapabilityRemovalWorkflow {
             if ($null -eq $selection) {
                 Write-Host "  Capability selection cancelled; no capabilities were removed." -ForegroundColor Yellow
                 Write-Log -msg "Interactive capability selection cancelled."
-                return $false
+                return
             }
             $keepIds = @($selection.Keep)
             $removeIds = @($selection.Remove)
@@ -2305,7 +2305,7 @@ function Invoke-CapabilityRemovalWorkflow {
                 if (-not $profilePath) {
                     Write-Host "  No capability profile selected; no capabilities were removed." -ForegroundColor Yellow
                     Write-Log -msg "Custom capability profile selection cancelled."
-                    return $false
+                    return
                 }
                 if (-not [System.IO.Path]::IsPathRooted($profilePath)) {
                     $profilePath = Join-Path -Path (Get-Location).Path -ChildPath $profilePath
@@ -2384,7 +2384,7 @@ function Invoke-CapabilityRemovalWorkflow {
         if ($removalPlan.Count -eq 0) {
             Write-Host "  No Windows capabilities are selected for removal." -ForegroundColor Green
             Write-Log -msg "Capability removal plan is empty."
-            return $true
+            return
         }
 
         Write-Host ([Environment]::NewLine + "  Capability removal preview:") -ForegroundColor Yellow
@@ -2397,7 +2397,7 @@ function Invoke-CapabilityRemovalWorkflow {
             if (-not $confirm) {
                 Write-Host "  Capability removal skipped by user." -ForegroundColor Yellow
                 Write-Log -msg "Capability removal plan declined by user."
-                return $false
+                return
             }
         }
 
@@ -2441,33 +2441,33 @@ function Invoke-CapabilityRemovalWorkflow {
 
         Write-Host ([Environment]::NewLine + ("[INFO] Capability result: {0} capabilities removed/partially removed; {1} failed; {2} records removed; {3} records failed." -f $removedCapabilities, $failedCapabilities, $removedRecords, $failedRecords)) -ForegroundColor Cyan
         Write-Log -msg "Capability removal summary: $removedCapabilities groups fully removed; $failedCapabilities groups had failures; $removedRecords records removed; $failedRecords records failed."
-        return ($failedCapabilities -eq 0)
+        return
     }
     catch {
         Write-Host "[ERROR] Capability workflow failed; capability removal was not completed: $($_.Exception.Message)" -ForegroundColor Red
         Write-Log -msg "Capability workflow failed: $($_.Exception.Message)"
-        return $false
+        return
     }
 }
 
 
 # Remove AppX applications using an inventory-driven keep profile.
 if ($DoAppxRemove) {
-    Invoke-AppxRemovalWorkflow -MountPath $installMountDir | Out-Null
+    Invoke-AppxRemovalWorkflow -MountPath $installMountDir 
 } else {
     Write-Log -msg "Skipped AppX removal"
 }
 
 # Remove Windows capabilities using their independent inventory/catalog/profile workflow.
 if ($DoCapabilitiesRemove) {
-    Invoke-CapabilityRemovalWorkflow -MountPath $installMountDir -Language $langCode | Out-Null
+    Invoke-CapabilityRemovalWorkflow -MountPath $installMountDir -Language $langCode 
 } else {
     Write-Log -msg "Skipped Windows capability removal"
 }
 
 # Windows Packages use their own inventory/catalog/keep-profile workflow.
 if ($DoWindowsPackagesRemove) {
-    Invoke-WindowsPackageRemovalWorkflow -MountPath $installMountDir -Language $langCode | Out-Null
+    Invoke-WindowsPackageRemovalWorkflow -MountPath $installMountDir -Language $langCode 
 } else {
     Write-Log -msg "Skipped Windows package removal"
 }
