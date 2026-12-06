@@ -408,11 +408,11 @@ function Get-ImageIndex {
             }
         )
 
-        Write-Log -msg "Retrieved $($images.Count) image(s) from '$ImagePath' using Get-WindowsImage"
+        Write-Log -msg "Retrieved $($images.Count) image(s) from '$ImagePath' through ImageServicing"
         return $images
     }
     catch {
-        Write-Log -msg "Failed to get image information with Get-WindowsImage: $($_.Exception.Message)"
+        Write-Log -msg "Failed to get image information through ImageServicing: $($_.Exception.Message)"
         return $null
     }
 }
