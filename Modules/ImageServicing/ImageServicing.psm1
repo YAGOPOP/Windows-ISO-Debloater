@@ -117,7 +117,10 @@ function Assert-WIDMountState {
 
         $normalizedPath = ConvertTo-WIDNormalizedPath -Path $MountPath
         $matchingMounts = @($mounts | Where-Object {
-            $_.MountPath.Equals($normalizedPath, [System.StringComparison]::OrdinalIgnoreCase)
+            $registeredPath = ConvertTo-WIDNormalizedPath -Path $_.MountPath
+            $isExactMatch = $registeredPath.Equals($normalizedPath, [System.StringComparison]::OrdinalIgnoreCase)
+            $isDescendant = $MustBeUnmounted -and $registeredPath.StartsWith("$normalizedPath\", [System.StringComparison]::OrdinalIgnoreCase)
+            $isExactMatch -or $isDescendant
         })
 
         if ($MustBeMounted -and ($matchingMounts.Count -ne 1 -or $mounts.Count -ne 1 -or $matchingMounts[0].Status -notmatch '^(?i:Ok)$')) {
@@ -143,7 +146,8 @@ function Invoke-WIDImageOperation {
         [Parameter(Mandatory = $true)][scriptblock]$VerifyCompletion,
         [Parameter(Mandatory = $true)][scriptblock]$VerifySafeToRetry,
         [Parameter(Mandatory = $true)][ValidateNotNullOrEmpty()][string]$Operation,
-        [switch]$UseNativeDism
+        [switch]$UseNativeDism,
+        [switch]$AcceptCompletedPowerShellFailure
     )
 
     if (-not (Test-Path -LiteralPath $DismPath -PathType Leaf)) {
@@ -160,12 +164,18 @@ function Invoke-WIDImageOperation {
         }
 
         try {
-            if ([bool](& $VerifyCompletion)) {
-                return $true
-            }
+            $powerShellOperationCompleted = [bool](& $VerifyCompletion)
         }
         catch {
             throw "Unable to verify mount state after the PowerShell $Operation attempt. Native fallback was refused: $($_.Exception.Message)"
+        }
+
+        if ($powerShellOperationCompleted) {
+            if ($null -ne $powerShellFailure -and -not $AcceptCompletedPowerShellFailure) {
+                throw "PowerShell $Operation returned an error although DISM no longer reports the mount. The operation result cannot be confirmed; the script will not continue."
+            }
+
+            return $true
         }
 
         if ($null -eq $powerShellFailure) {
@@ -274,7 +284,7 @@ function Mount-WIDImage {
         return (@(Get-ChildItem -LiteralPath $MountPath -Force -ErrorAction Stop).Count -eq 0)
     }
 
-    Invoke-WIDImageOperation -PowerShellCommand $powerShellCommand -DismPath $DismPath -DismArguments $dismArguments -VerifyCompletion $verifyCompletion -VerifySafeToRetry $verifySafeToRetry -Operation "mount of '$ImagePath' (index $Index)" -UseNativeDism:$UseNativeDism | Out-Null
+    Invoke-WIDImageOperation -PowerShellCommand $powerShellCommand -DismPath $DismPath -DismArguments $dismArguments -VerifyCompletion $verifyCompletion -VerifySafeToRetry $verifySafeToRetry -Operation "mount of '$ImagePath' (index $Index)" -UseNativeDism:$UseNativeDism -AcceptCompletedPowerShellFailure | Out-Null
 }
 
 function Dismount-WIDImage {
@@ -293,9 +303,12 @@ function Dismount-WIDImage {
     })
 
     if ($initialMounts.Count -eq 0) {
-        # The requested postcondition is already true. Do not retry a command
-        # that may have completed before its caller received an exception.
-        return $true
+        if ($Mode -eq 'Discard') {
+            # No registered mount is already the requested discard postcondition.
+            return $true
+        }
+
+        throw "Cannot commit '$normalizedMountPath': DISM does not report the image as mounted. The script cannot confirm that changes were saved."
     }
 
     if ($initialMounts.Count -ne 1 -or $matchingMounts.Count -ne 1) {
@@ -330,7 +343,8 @@ function Dismount-WIDImage {
         return $currentPath.Equals($normalizedMountPath, [System.StringComparison]::OrdinalIgnoreCase)
     }
 
-    Invoke-WIDImageOperation -PowerShellCommand $powerShellCommand -DismPath $DismPath -DismArguments $dismArguments -VerifyCompletion $verifyCompletion -VerifySafeToRetry $verifySafeToRetry -Operation "$Mode dismount of '$normalizedMountPath'" -UseNativeDism:$UseNativeDism | Out-Null
+    $acceptCompletedPowerShellFailure = ($Mode -eq 'Discard')
+    Invoke-WIDImageOperation -PowerShellCommand $powerShellCommand -DismPath $DismPath -DismArguments $dismArguments -VerifyCompletion $verifyCompletion -VerifySafeToRetry $verifySafeToRetry -Operation "$Mode dismount of '$normalizedMountPath'" -UseNativeDism:$UseNativeDism -AcceptCompletedPowerShellFailure:$acceptCompletedPowerShellFailure | Out-Null
 }
 
 function Test-WIDImage {
