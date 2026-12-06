@@ -690,6 +690,10 @@ catch { Write-Log -msg "Dismount failed: $($_.Exception.Message)" }
 $installWimPath = Join-Path $destinationPath "sources\install.wim"
 $installEsdPath = Join-Path $destinationPath "sources\install.esd"
 
+# Choose whether to use the native DISM executable instead of DISM PowerShell cmdlets.
+$DoUseDISM = Get-ParameterValue -ParameterValue $useDISM -DefaultValue $true -Question "Use dism.exe instead of DISM PowerShell cmdlets?" -Description "Default: Yes. Uses the selected native DISM executable."
+Write-Log -msg "Use native DISM executable: $DoUseDISM"
+
 # Choose whether to use DISM's optimized image-mount mode for install.wim and boot.wim.
 $DoOptimizeMount = Get-ParameterValue -ParameterValue $OptimizeMount -DefaultValue $true -Question "Use optimized image mounting?" -Description "Default: Yes. Faster initial mount; first file access may take longer."
 Write-Log -msg "Optimized DISM image mounting: $DoOptimizeMount"
@@ -720,11 +724,11 @@ if (-not (Test-Path $installWimPath)) {
             Write-Log -msg "Converting and Mounting image: $sourceIndex. $($selectedImage.ImageName)"
 
             # Convert ESD to WIM
-            Export-WIDImage -SourceImagePath $installEsdPath -SourceIndex $sourceIndex -DestinationImagePath $installWimPath -CompressionType Maximum -DismPath $script:NativeDismPath -CheckIntegrity -UseNativeDism:($useDISM -ieq 'yes')
+            Export-WIDImage -SourceImagePath $installEsdPath -SourceIndex $sourceIndex -DestinationImagePath $installWimPath -CompressionType Maximum -DismPath $script:NativeDismPath -CheckIntegrity -UseNativeDism:$DoUseDISM
             # Remove the ESD file after conversion
             Remove-Item $installEsdPath -Force
             # Mount the converted WIM with SourceIndex 1
-            Mount-WIDImage -ImagePath $installWimPath -Index 1 -MountPath $installMountDir -DismPath $script:NativeDismPath -Optimize $DoOptimizeMount -UseNativeDism:($useDISM -ieq 'yes')
+            Mount-WIDImage -ImagePath $installWimPath -Index 1 -MountPath $installMountDir -DismPath $script:NativeDismPath -Optimize $DoOptimizeMount -UseNativeDism:$DoUseDISM
             $sourceIndex = 1  # After conversion, the new WIM will have only one image
         }
         catch {
@@ -766,7 +770,7 @@ else {
         Write-Host "`nMounting image: " -NoNewline -ForegroundColor Cyan; Write-Host "$sourceIndex. $($selectedImage.ImageName)"
         Write-Log -msg "Mounting image: $sourceIndex. $($selectedImage.ImageName)"
 
-        Mount-WIDImage -ImagePath $installWimPath -Index $sourceIndex -MountPath $installMountDir -DismPath $script:NativeDismPath -Optimize $DoOptimizeMount -UseNativeDism:($useDISM -ieq 'yes')
+        Mount-WIDImage -ImagePath $installWimPath -Index $sourceIndex -MountPath $installMountDir -DismPath $script:NativeDismPath -Optimize $DoOptimizeMount -UseNativeDism:$DoUseDISM
     }
     catch {
         Write-Host "Failed to mount the image: $_" -ForegroundColor Red
@@ -1367,7 +1371,7 @@ function Invoke-AppxRemovalWorkflow {
             $groupFailures = 0
             foreach ($packageName in $group.PackageNames) {
                 try {
-                    Remove-WIDProvisionedAppxPackage -MountPath $MountPath -PackageName $packageName -DismPath $script:NativeDismPath -UseNativeDism:($useDISM -ieq 'yes')
+                    Remove-WIDProvisionedAppxPackage -MountPath $MountPath -PackageName $packageName -DismPath $script:NativeDismPath -UseNativeDism:$DoUseDISM
                     $removedRecords++
                     Write-Log -msg "Removed AppX '$($group.Name)' (internal package identifier '$packageName')."
                 }
@@ -2114,7 +2118,7 @@ function Invoke-WindowsPackageRemovalWorkflow {
             $lastFailureMessage = $null
             foreach ($packageName in @($group.PackageNames | Sort-Object)) {
                 try {
-                    Remove-WIDWindowsPackage -MountPath $MountPath -PackageName $packageName -DismPath $script:NativeDismPath -UseNativeDism:($useDISM -ieq 'yes')
+                    Remove-WIDWindowsPackage -MountPath $MountPath -PackageName $packageName -DismPath $script:NativeDismPath -UseNativeDism:$DoUseDISM
                     $removedRecords++
                     Write-Log -msg "Removed Windows package '$($group.Name)' (internal identity '$packageName')."
                 }
@@ -2414,7 +2418,7 @@ function Invoke-CapabilityRemovalWorkflow {
             $groupFailures = 0
             foreach ($capabilityName in $group.CapabilityNames) {
                 try {
-                    Remove-WIDWindowsCapability -MountPath $MountPath -CapabilityName $capabilityName -DismPath $script:NativeDismPath -UseNativeDism:($useDISM -ieq 'yes')
+                    Remove-WIDWindowsCapability -MountPath $MountPath -CapabilityName $capabilityName -DismPath $script:NativeDismPath -UseNativeDism:$DoUseDISM
                     $removedRecords++
                     Write-Log -msg "Removed capability '$($group.Name)' (internal capability identifier '$capabilityName')."
                 }
@@ -2553,7 +2557,7 @@ if ($buildNumber -ge 22000) {
 
             foreach ($candidate in $aiCandidates.Values) {
                 try {
-                    Remove-WIDProvisionedAppxPackage -MountPath $installMountDir -PackageName $candidate.Name -DismPath $script:NativeDismPath -UseNativeDism:($useDISM -ieq 'yes')
+                    Remove-WIDProvisionedAppxPackage -MountPath $installMountDir -PackageName $candidate.Name -DismPath $script:NativeDismPath -UseNativeDism:$DoUseDISM
 
                     $aiRemoved++
                     foreach ($patternIndex in $candidate.PatternIndexes) {
@@ -3067,7 +3071,7 @@ if ($DoDriverIntegrate) {
         Write-Log -msg "Driver source path verified: $driverSourcePath"
 
         Write-Host "Adding drivers to install.wim..." -ForegroundColor DarkGray
-        Add-WIDWindowsDriver -MountPath $installMountDir -DriverPath $driverSourcePath -DismPath $script:NativeDismPath -Recurse -ForceUnsigned -UseNativeDism:($useDISM -ieq 'yes')
+        Add-WIDWindowsDriver -MountPath $installMountDir -DriverPath $driverSourcePath -DismPath $script:NativeDismPath -Recurse -ForceUnsigned -UseNativeDism:$DoUseDISM
         Write-Log -msg "Drivers added to install.wim"
     }
     catch {
@@ -3075,7 +3079,7 @@ if ($DoDriverIntegrate) {
         Write-Log -msg "Driver preparation or install.wim integration failed: $($_.Exception.Message)"
 
         try {
-            Dismount-WIDImage -MountPath $installMountDir -Mode Discard -DismPath $script:NativeDismPath -UseNativeDism:($useDISM -ieq 'yes')
+            Dismount-WIDImage -MountPath $installMountDir -Mode Discard -DismPath $script:NativeDismPath -UseNativeDism:$DoUseDISM
             Write-Log -msg "Discarded install.wim after driver integration failure"
         }
         catch {
@@ -3107,12 +3111,12 @@ else {
 # Unmounting and cleaning up the image
 Write-Host ("`n[INFO] Cleaning up image...") -ForegroundColor Cyan
 Write-Log -msg "Cleaning up image"
-Invoke-WIDComponentCleanup -MountPath $installMountDir -DismPath $script:NativeDismPath -StartComponentCleanup -ResetBase -UseNativeDism:($useDISM -ieq 'yes')
+Invoke-WIDComponentCleanup -MountPath $installMountDir -DismPath $script:NativeDismPath -StartComponentCleanup -ResetBase -UseNativeDism:$DoUseDISM
 
 Write-Host ("`n[INFO] Unmounting and Exporting image...") -ForegroundColor Cyan
 Write-Log -msg "Unmounting image"
 try {
-    Dismount-WIDImage -MountPath $installMountDir -Mode Save -DismPath $script:NativeDismPath -UseNativeDism:($useDISM -ieq 'yes')
+    Dismount-WIDImage -MountPath $installMountDir -Mode Save -DismPath $script:NativeDismPath -UseNativeDism:$DoUseDISM
     Write-Log -msg "Image unmounted successfully"
 }
 catch {
@@ -3152,7 +3156,7 @@ else {
     Write-Host ("`n[INFO] Exporting image to wim...") -ForegroundColor Cyan
     Write-Log -msg "Exporting image to wim"
     try {
-        Export-WIDImage -SourceImagePath "$destinationPath\sources\install.wim" -SourceIndex $sourceIndex -DestinationImagePath $tempWimPath -CompressionType Maximum -DismPath $script:NativeDismPath -CheckIntegrity -UseNativeDism:($useDISM -ieq 'yes')
+        Export-WIDImage -SourceImagePath "$destinationPath\sources\install.wim" -SourceIndex $sourceIndex -DestinationImagePath $tempWimPath -CompressionType Maximum -DismPath $script:NativeDismPath -CheckIntegrity -UseNativeDism:$DoUseDISM
         if (Test-Path $tempWimPath) {
             $exportSuccess = $true
             Write-Host ("[OK] Export completed successfully") -ForegroundColor Green
@@ -3248,7 +3252,7 @@ if ($bootServicingRequested) {
             throw "The dedicated boot.wim mount directory is missing: '$bootMountDir'."
         }
 
-        Mount-WIDImage -ImagePath $bootWimPath -Index 2 -MountPath $bootMountDir -DismPath $script:NativeDismPath -Optimize $DoOptimizeMount -UseNativeDism:($useDISM -ieq 'yes')
+        Mount-WIDImage -ImagePath $bootWimPath -Index 2 -MountPath $bootMountDir -DismPath $script:NativeDismPath -Optimize $DoOptimizeMount -UseNativeDism:$DoUseDISM
         $bootImageMounted = $true
 
         if ($DoTPMBypass) {
@@ -3279,7 +3283,7 @@ if ($bootServicingRequested) {
             }
 
             Write-Host "Adding drivers to boot.wim..." -ForegroundColor DarkGray
-            Add-WIDWindowsDriver -MountPath $bootMountDir -DriverPath $driverSourcePath -DismPath $script:NativeDismPath -Recurse -ForceUnsigned -UseNativeDism:($useDISM -ieq 'yes')
+            Add-WIDWindowsDriver -MountPath $bootMountDir -DriverPath $driverSourcePath -DismPath $script:NativeDismPath -Recurse -ForceUnsigned -UseNativeDism:$DoUseDISM
             Write-Log -msg "Drivers added to boot.wim"
         }
     }
@@ -3308,11 +3312,11 @@ if ($bootServicingRequested) {
         if ($bootImageMounted) {
             try {
                 if ($bootServiceFailure) {
-                    Dismount-WIDImage -MountPath $bootMountDir -Mode Discard -DismPath $script:NativeDismPath -UseNativeDism:($useDISM -ieq 'yes')
+                    Dismount-WIDImage -MountPath $bootMountDir -Mode Discard -DismPath $script:NativeDismPath -UseNativeDism:$DoUseDISM
                     Write-Log -msg "Discarded boot.wim after servicing failure"
                 }
                 else {
-                    Dismount-WIDImage -MountPath $bootMountDir -Mode Save -DismPath $script:NativeDismPath -UseNativeDism:($useDISM -ieq 'yes')
+                    Dismount-WIDImage -MountPath $bootMountDir -Mode Save -DismPath $script:NativeDismPath -UseNativeDism:$DoUseDISM
                     Write-Log -msg "boot.wim changes committed successfully"
                 }
 
@@ -3326,7 +3330,7 @@ if ($bootServicingRequested) {
                 Write-Log -msg "Failed to release boot.wim mount: $($_.Exception.Message)"
 
                 try {
-                    Dismount-WIDImage -MountPath $bootMountDir -Mode Discard -DismPath $script:NativeDismPath -UseNativeDism:($useDISM -ieq 'yes')
+                    Dismount-WIDImage -MountPath $bootMountDir -Mode Discard -DismPath $script:NativeDismPath -UseNativeDism:$DoUseDISM
                     $bootImageMounted = $false
                     Write-Log -msg "Discard fallback released boot.wim mount"
                 }
