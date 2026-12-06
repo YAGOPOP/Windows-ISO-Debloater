@@ -194,9 +194,16 @@ function Invoke-WIDImageOperation {
         }
     }
 
-    $nativeOutput = @(& $DismPath @DismArguments 2>&1)
-    $nativeExitCode = $LASTEXITCODE
-    $nativeText = ($nativeOutput | Out-String).Trim()
+    # Run native DISM without capturing its streams so its live progress remains visible.
+    $previousErrorActionPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        & $DismPath @DismArguments
+        $nativeExitCode = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $previousErrorActionPreference
+    }
 
     try {
         $operationCompleted = [bool](& $VerifyCompletion)
@@ -206,8 +213,7 @@ function Invoke-WIDImageOperation {
     }
 
     if ($nativeExitCode -notin @(0, 3010)) {
-        $outputDetails = if ($nativeText) { " Output: $nativeText" } else { "" }
-        throw "Native DISM $Operation failed with exit code $nativeExitCode. Expected final mount state reached: $operationCompleted.$outputDetails"
+        throw "Native DISM $Operation failed with exit code $nativeExitCode. Expected final mount state reached: $operationCompleted."
     }
 
     if (-not $operationCompleted) {
