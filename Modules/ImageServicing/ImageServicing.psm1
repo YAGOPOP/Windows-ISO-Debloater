@@ -325,7 +325,7 @@ function Dismount-WIDImage {
     if ($initialMounts.Count -eq 0) {
         if ($Mode -eq 'Discard') {
             # No registered mount is already the requested discard postcondition.
-            return $true
+            return
         }
 
         throw "Cannot commit '$normalizedMountPath': DISM does not report the image as mounted. The script cannot confirm that changes were saved."
