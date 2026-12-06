@@ -1,5 +1,5 @@
 # ImageServicing.psm1
-# Safe DISM image mount lifecycle, state inspection, and WIM validation.
+# Unified DISM image servicing, safe operation fallback, mount lifecycle, and WIM validation.
 
 Set-StrictMode -Version 2.0
 
@@ -610,7 +610,9 @@ function Remove-WIDWindowsPackage {
             )
         })
         if ($matches.Count -eq 0) { return $true }
-        return ($matches.Count -eq 1 -and ([string]$matches[0].PackageState).Trim() -ieq 'Not Present')
+        if ($matches.Count -ne 1) { return $false }
+        $packageState = ([string]$matches[0].PackageState).Trim()
+        return ($packageState -iin @('NotPresent', 'Not Present', 'Removed'))
     }
     $verifySafeToRetry = {
         $matches = @(Get-WindowsPackage -Path $MountPath -ErrorAction Stop | Where-Object {
@@ -641,7 +643,9 @@ function Remove-WIDWindowsCapability {
             [string]::Equals([string]$_.Name, $CapabilityName, [System.StringComparison]::OrdinalIgnoreCase)
         })
         if ($matches.Count -eq 0) { return $true }
-        return ($matches.Count -eq 1 -and ([string]$matches[0].State).Trim() -ieq 'NotPresent')
+        if ($matches.Count -ne 1) { return $false }
+        $capabilityState = ([string]$matches[0].State).Trim()
+        return ($capabilityState -iin @('NotPresent', 'Not Present'))
     }
     $verifySafeToRetry = {
         $matches = @(Get-WindowsCapability -Path $MountPath -ErrorAction Stop | Where-Object {
