@@ -340,7 +340,109 @@ function Dismount-WIDImage {
         $currentMounts = @(Get-WIDRegisteredMounts -DismPath $DismPath)
         if ($currentMounts.Count -ne 1) { return $false }
         $currentPath = ConvertTo-WIDNormalizedPath -Path $currentMounts[0].MountPath
-        return $currentPath.Equals($normalizedMountPath, [System.StringComparison]::OrdinalIgnoreCase)
+        return (
+            $currentPath.Equals($normalizedMountPath, [System.StringComparison]::OrdinalIgnoreCase) -and
+            $currentMounts[0].Status -match '^(?i:Ok)
+    }
+
+    $acceptCompletedPowerShellFailure = ($Mode -eq 'Discard')
+    Invoke-WIDImageOperation -PowerShellCommand $powerShellCommand -DismPath $DismPath -DismArguments $dismArguments -VerifyCompletion $verifyCompletion -VerifySafeToRetry $verifySafeToRetry -Operation "$Mode dismount of '$normalizedMountPath'" -UseNativeDism:$UseNativeDism -AcceptCompletedPowerShellFailure:$acceptCompletedPowerShellFailure | Out-Null
+}
+
+function Test-WIDImage {
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)][string]$ImagePath)
+
+    if (-not (Test-Path -LiteralPath $ImagePath -PathType Leaf)) {
+        throw "WIM validation failed: image file not found at '$ImagePath'."
+    }
+
+    $imageFile = Get-Item -LiteralPath $ImagePath -ErrorAction Stop
+    if ($imageFile.Length -le 0) {
+        throw "WIM validation failed: image file is empty: '$ImagePath'."
+    }
+
+    try {
+        $imageInfo = @(Get-WindowsImage -ImagePath $ImagePath -ErrorAction Stop)
+    }
+    catch {
+        throw "WIM validation failed for '$ImagePath': $($_.Exception.Message)"
+    }
+
+    if ($imageInfo.Count -eq 0) {
+        throw "WIM validation failed: Get-WindowsImage returned no images for '$ImagePath'."
+    }
+
+    $validatedImages = New-Object System.Collections.Generic.List[object]
+    $seenIndexes = @{}
+    foreach ($image in $imageInfo) {
+        $indexProperty = $image.PSObject.Properties['ImageIndex']
+        $nameProperty = $image.PSObject.Properties['ImageName']
+        $parsedIndex = 0
+
+        if ($null -eq $indexProperty -or
+            -not [int]::TryParse([string]$indexProperty.Value, [ref]$parsedIndex) -or
+            $parsedIndex -lt 1) {
+            throw "WIM validation failed: invalid image index metadata in '$ImagePath'."
+        }
+
+        if ($null -eq $nameProperty -or [string]::IsNullOrWhiteSpace([string]$nameProperty.Value)) {
+            throw "WIM validation failed: image $parsedIndex has no image name in '$ImagePath'."
+        }
+
+        if ($seenIndexes.ContainsKey([string]$parsedIndex)) {
+            throw "WIM validation failed: duplicate image index $parsedIndex in '$ImagePath'."
+        }
+
+        $seenIndexes[[string]$parsedIndex] = $true
+        $validatedImages.Add([PSCustomObject]@{
+            Index = $parsedIndex
+            ImageName = [string]$nameProperty.Value
+        })
+    }
+
+    return $validatedImages.ToArray()
+}
+
+function Remove-WIDMountDirectory {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$MountPath,
+        [Parameter(Mandatory = $true)][string]$DismPath
+    )
+
+    if (-not (Test-Path -LiteralPath $MountPath)) { return }
+
+    $mountDirectory = Get-Item -LiteralPath $MountPath -Force -ErrorAction Stop
+    if ($mountDirectory.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+        throw "'$MountPath' became a reparse point. The directory was preserved for manual inspection."
+    }
+
+    $normalizedMountPath = ConvertTo-WIDNormalizedPath -Path $MountPath
+    $registeredMounts = @(Get-WIDRegisteredMounts -DismPath $DismPath)
+
+    foreach ($mount in $registeredMounts) {
+        $registeredPath = ConvertTo-WIDNormalizedPath -Path $mount.MountPath
+        $isUnderMountRoot = (
+            $registeredPath.Equals($normalizedMountPath, [System.StringComparison]::OrdinalIgnoreCase) -or
+            $registeredPath.StartsWith("$normalizedMountPath\", [System.StringComparison]::OrdinalIgnoreCase)
+        )
+        if ($isUnderMountRoot) {
+            throw "A DISM image is still registered under '$normalizedMountPath' at '$registeredPath'. The directory was preserved for manual recovery."
+        }
+    }
+
+    $remainingItems = @(Get-ChildItem -LiteralPath $MountPath -Force -ErrorAction Stop)
+    if ($remainingItems.Count -gt 0) {
+        throw "'$MountPath' is not empty after servicing. Its contents were preserved for manual inspection."
+    }
+
+    Remove-Item -LiteralPath $MountPath -Force -ErrorAction Stop
+}
+
+Export-ModuleMember -Function Get-WIDRegisteredMounts, Assert-WIDMountState, Invoke-WIDImageOperation, Mount-WIDImage, Dismount-WIDImage, Test-WIDImage, Remove-WIDMountDirectory
+
+        )
     }
 
     $acceptCompletedPowerShellFailure = ($Mode -eq 'Discard')
