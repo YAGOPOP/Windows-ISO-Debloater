@@ -212,15 +212,17 @@ function Write-Log {
 # Resolve Windows ADK tools through dedicated modules.
 $script:dismResolverModule = Join-Path -Path $PSScriptRoot -ChildPath 'Modules\DismResolver\DismResolver.psm1'
 $script:oscdimgResolverModule = Join-Path -Path $PSScriptRoot -ChildPath 'Modules\OscdimgResolver\OscdimgResolver.psm1'
+$script:imageServicingModule = Join-Path -Path $PSScriptRoot -ChildPath 'Modules\ImageServicing\ImageServicing.psm1'
 
-foreach ($modulePath in @($script:dismResolverModule, $script:oscdimgResolverModule)) {
+foreach ($modulePath in @($script:dismResolverModule, $script:oscdimgResolverModule, $script:imageServicingModule)) {
     if (-not (Test-Path -LiteralPath $modulePath -PathType Leaf)) {
-        throw "Required tool resolver module was not found: '$modulePath'."
+        throw "Required module was not found: '$modulePath'."
     }
 }
 
 Import-Module -Name $script:dismResolverModule -Force -ErrorAction Stop
 Import-Module -Name $script:oscdimgResolverModule -Force -ErrorAction Stop
+Import-Module -Name $script:imageServicingModule -Force -ErrorAction Stop
 
 # Resolve the preferred native DISM executable once, before any DISM calls.
 $script:DismSelection = Resolve-PreferredDismPath
@@ -240,57 +242,8 @@ function Initialize-WorkDirectory {
     Write-Host "Checking DISM mount state..." -ForegroundColor Cyan
     Write-Log -msg "Checking DISM mount state"
 
-    # This workflow requires an entirely clean DISM mount state. Do not
-    # attempt to repair, reuse, or clean up mounts created by another process.
-    $dismOutput = & $script:NativeDismPath /Get-MountedImageInfo /English 2>&1
-    $dismExitCode = $LASTEXITCODE
-    $dismText = $dismOutput | Out-String
-
-    if ($dismExitCode -ne 0) {
-        throw "Unable to query DISM mount state. Exit code: $dismExitCode. Manual inspection is required."
-    }
-
-    Write-Log -msg ("DISM mounted image information: " + $dismText)
-
-    $mountRecords = @()
-    $mountMatches = [regex]::Matches(
-        $dismText,
-        '(?ms)^\s*Mount Dir\s*:\s*(?<MountDir>[^\r\n]+)(?<Details>.*?)(?=^\s*Mount Dir\s*:|\z)'
-    )
-
-    foreach ($match in $mountMatches) {
-        $details = $match.Groups['Details'].Value
-        $statusMatch = [regex]::Match($details, '(?im)^\s*Status\s*:\s*(?<Status>[^\r\n]+)')
-        $imageMatch = [regex]::Match($details, '(?im)^\s*Image File\s*:\s*(?<ImageFile>[^\r\n]+)')
-        $indexMatch = [regex]::Match($details, '(?im)^\s*Image Index\s*:\s*(?<ImageIndex>[^\r\n]+)')
-
-        if (-not $statusMatch.Success) {
-            throw "Unable to determine DISM mount status for '$($match.Groups['MountDir'].Value.Trim())'. Manual inspection is required."
-        }
-
-        $mountRecords += [PSCustomObject]@{
-            MountPath = $match.Groups['MountDir'].Value.Trim()
-            ImagePath = if ($imageMatch.Success) { $imageMatch.Groups['ImageFile'].Value.Trim() } else { "Unknown" }
-            ImageIndex = if ($indexMatch.Success) { $indexMatch.Groups['ImageIndex'].Value.Trim() } else { "Unknown" }
-            Status = $statusMatch.Groups['Status'].Value.Trim()
-        }
-    }
-
-    if ($mountRecords.Count -eq 0 -and $dismText -notmatch '(?i)No mounted images') {
-        throw "Unable to interpret DISM mounted image information. Manual inspection is required."
-    }
-
-    if ($mountRecords.Count -gt 0) {
-        foreach ($mount in $mountRecords) {
-            Write-Host "An existing DISM mount was detected. The script will not continue." -ForegroundColor Red
-            Write-Host "Mount path: $($mount.MountPath)" -ForegroundColor Yellow
-            Write-Host "Image: $($mount.ImagePath)"
-            Write-Host "Index: $($mount.ImageIndex)"
-            Write-Host "Status: $($mount.Status)" -ForegroundColor Red
-            Write-Log -msg "Refusing to start because a DISM mount already exists: $($mount.MountPath) | Image: $($mount.ImagePath) | Index: $($mount.ImageIndex) | Status: $($mount.Status)"
-        }
-        throw "One or more DISM mounts already exist. Resolve them manually before running this script."
-    }
+        Assert-WIDMountState -DismPath $script:NativeDismPath -NoRegisteredMounts | Out-Null
+    Write-Log -msg "DISM mount state verified: no registered image mounts"
 
     # Never reuse or delete a pre-existing C:\WIDmnt directory. Its contents
     # may belong to a stale or unrelated servicing operation.
@@ -395,75 +348,6 @@ function Invoke-DismFailsafe {
     }
 }
 
-# Mount WIM/VHD images with the optional DISM Optimize flag.
-# PowerShell DISM uses -Optimize; native DISM uses /Optimize.
-function Mount-WindowsImageWithOption {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory = $true)][string]$ImagePath,
-        [Parameter(Mandatory = $true)][uint32]$Index,
-        [Parameter(Mandatory = $true)][string]$Path,
-        [bool]$Optimize = $true
-    )
-
-    $dismArguments = @(
-        "/Mount-Image",
-        "/ImageFile:$ImagePath",
-        "/Index:$Index",
-        "/MountDir:$Path"
-    )
-    if ($Optimize) {
-        $dismArguments += "/Optimize"
-    }
-
-    if ($Optimize) {
-        Invoke-DismFailsafe {
-            Mount-WindowsImage -ImagePath $ImagePath -Index $Index -Path $Path -Optimize
-        } {
-            & $script:NativeDismPath @dismArguments
-        }
-    }
-    else {
-        Invoke-DismFailsafe {
-            Mount-WindowsImage -ImagePath $ImagePath -Index $Index -Path $Path
-        } {
-            & $script:NativeDismPath @dismArguments
-        }
-    }
-}
-
-# Fail closed if any image is already registered with DISM.
-# This is checked at startup and again immediately before each WIM mount.
-function Assert-NoRegisteredDismMounts {
-    [CmdletBinding()]
-    param()
-
-    $dismOutput = & $script:NativeDismPath /Get-MountedImageInfo /English 2>&1
-    $dismExitCode = $LASTEXITCODE
-    $dismText = $dismOutput | Out-String
-
-    if ($dismExitCode -ne 0) {
-        throw "Unable to query DISM mount state. Exit code: $dismExitCode. Manual inspection is required."
-    }
-
-    $mountMatches = [regex]::Matches(
-        $dismText,
-        '(?m)^\s*Mount Dir\s*:\s*(?<MountDir>[^\r\n]+)'
-    )
-
-    if ($mountMatches.Count -gt 0) {
-        foreach ($match in $mountMatches) {
-            Write-Host "An existing DISM mount was detected: $($match.Groups['MountDir'].Value.Trim())" -ForegroundColor Red
-        }
-        throw "A DISM image mount already exists. The script refuses to continue; resolve all mounts manually."
-    }
-
-    if ($dismText -notmatch '(?i)No mounted images') {
-        throw "Unable to interpret DISM mount information. The script refuses to continue; manual inspection is required."
-    }
-}
-
-
 # Confirmation Function
 function Get-Confirmation {
     param([string]$Question, [bool]$DefaultValue = $true, [string]$Description = "")
@@ -494,77 +378,9 @@ function Get-ParameterValue {
     return Get-Confirmation -Question $Question -DefaultValue $DefaultValue -Description $Description
 }
 
-# Refuse to remove C:\WIDmnt while DISM still has an image mounted there.
-function Assert-NoMountedImagesInImageMountRoot {
-    [CmdletBinding()]
-    param()
-
-    if (-not (Test-Path -LiteralPath $script:ImageMountRoot)) {
-        return
-    }
-
-    $dismOutput = & $script:NativeDismPath /Get-MountedImageInfo /English 2>&1
-    $dismExitCode = $LASTEXITCODE
-    $dismText = $dismOutput | Out-String
-
-    if ($dismExitCode -ne 0) {
-        throw "Unable to verify DISM mounts before removing '$script:ImageMountRoot'. Manual recovery is required."
-    }
-
-    $mountMatches = [regex]::Matches(
-        $dismText,
-        '(?m)^\s*Mount Dir\s*:\s*(?<MountDir>[^\r\n]+)'
-    )
-
-    if ($mountMatches.Count -eq 0 -and $dismText -notmatch '(?i)No mounted images') {
-        throw "Unable to interpret DISM mount information. '$script:ImageMountRoot' was preserved."
-    }
-
-    $mountRoot = [System.IO.Path]::GetFullPath($script:ImageMountRoot).TrimEnd('\')
-
-    foreach ($match in $mountMatches) {
-        $rawMountPath = $match.Groups['MountDir'].Value.Trim()
-        if ([string]::IsNullOrWhiteSpace($rawMountPath)) {
-            throw "DISM returned an empty mount path. '$script:ImageMountRoot' was preserved."
-        }
-
-        try {
-            $mountPath = [System.IO.Path]::GetFullPath($rawMountPath).TrimEnd('\')
-        }
-        catch {
-            throw "Unable to normalize DISM mount path '$rawMountPath'. '$script:ImageMountRoot' was preserved."
-        }
-
-        $isInsideImageMountRoot = (
-            $mountPath.Equals($mountRoot, [System.StringComparison]::OrdinalIgnoreCase) -or
-            $mountPath.StartsWith("$mountRoot\", [System.StringComparison]::OrdinalIgnoreCase)
-        )
-
-        if ($isInsideImageMountRoot) {
-            throw "A DISM image is still registered under '$script:ImageMountRoot' at '$mountPath'. The directory was preserved for manual recovery."
-        }
-    }
-}
-
 # Cleanup Function
 function Remove-TempFiles {
-    # Never remove the physical mount directory until DISM confirms it is unused.
-    if (Test-Path -LiteralPath $script:ImageMountRoot) {
-        $mountRootItem = Get-Item -LiteralPath $script:ImageMountRoot -Force -ErrorAction Stop
-        if ($mountRootItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
-            throw "'$script:ImageMountRoot' became a reparse point. It was preserved for manual inspection."
-        }
-
-        Assert-NoMountedImagesInImageMountRoot
-
-        $remainingMountFiles = @(Get-ChildItem -LiteralPath $script:ImageMountRoot -Force -ErrorAction Stop)
-        if ($remainingMountFiles.Count -gt 0) {
-            throw "'$script:ImageMountRoot' is not empty after servicing. Its contents were preserved for manual inspection."
-        }
-
-        Remove-Item -LiteralPath $script:ImageMountRoot -Force -ErrorAction Stop
-        Write-Log -msg "Physical image mount directory removed: $script:ImageMountRoot"
-    }
+    Remove-WIDMountDirectory -MountPath $script:ImageMountRoot -DismPath $script:NativeDismPath
 
     if (Test-Path -LiteralPath $script:WorkRoot) {
         Remove-Item -LiteralPath $script:WorkRoot -Recurse -Force -ErrorAction Stop
@@ -980,8 +796,7 @@ if (-not (Test-Path $installWimPath)) {
             # Remove the ESD file after conversion
             Remove-Item $installEsdPath -Force
             # Mount the converted WIM with SourceIndex 1
-            Assert-NoRegisteredDismMounts
-            Mount-WindowsImageWithOption -ImagePath $installWimPath -Index 1 -Path $installMountDir -Optimize $DoOptimizeMount
+            Mount-WIDImage -ImagePath $installWimPath -Index 1 -MountPath $installMountDir -DismPath $script:NativeDismPath -Optimize $DoOptimizeMount -UseNativeDism:($useDISM -ieq 'yes')
             $sourceIndex = 1  # After conversion, the new WIM will have only one image
         }
         catch {
@@ -1023,8 +838,7 @@ else {
         Write-Host "`nMounting image: " -NoNewline -ForegroundColor Cyan; Write-Host "$sourceIndex. $($selectedImage.ImageName)"
         Write-Log -msg "Mounting image: $sourceIndex. $($selectedImage.ImageName)"
 
-        Assert-NoRegisteredDismMounts
-        Mount-WindowsImageWithOption -ImagePath $installWimPath -Index $sourceIndex -Path $installMountDir -Optimize $DoOptimizeMount
+        Mount-WIDImage -ImagePath $installWimPath -Index $sourceIndex -MountPath $installMountDir -DismPath $script:NativeDismPath -Optimize $DoOptimizeMount -UseNativeDism:($useDISM -ieq 'yes')
     }
     catch {
         Write-Host "Failed to mount the image: $_" -ForegroundColor Red
@@ -3341,7 +3155,7 @@ if ($DoDriverIntegrate) {
         Write-Log -msg "Driver preparation or install.wim integration failed: $($_.Exception.Message)"
 
         try {
-            Invoke-DismFailsafe {Dismount-WindowsImage -Path $installMountDir -Discard} {& $script:NativeDismPath /unmount-image /mountdir:$installMountDir /discard}
+            Dismount-WIDImage -MountPath $installMountDir -Mode Discard -DismPath $script:NativeDismPath -UseNativeDism:($useDISM -ieq 'yes')
             Write-Log -msg "Discarded install.wim after driver integration failure"
         }
         catch {
@@ -3378,7 +3192,7 @@ Invoke-DismFailsafe {Repair-WindowsImage -Path $installMountDir -StartComponentC
 Write-Host ("`n[INFO] Unmounting and Exporting image...") -ForegroundColor Cyan
 Write-Log -msg "Unmounting image"
 try {
-    Invoke-DismFailsafe {Dismount-WindowsImage -Path $installMountDir -Save} {& $script:NativeDismPath /unmount-image /mountdir:$installMountDir /commit}
+    Dismount-WIDImage -MountPath $installMountDir -Mode Save -DismPath $script:NativeDismPath -UseNativeDism:($useDISM -ieq 'yes')
     Write-Log -msg "Image unmounted successfully"
 }
 catch {
@@ -3459,24 +3273,36 @@ if ($exportSuccess) {
     Exit
 }
 
-# Verify the WIM file is accessible and valid
+# Validate the exported install.wim before allowing any later servicing or ISO creation.
 try {
-    $wimPath = Get-WindowsImage -ImagePath "$destinationPath\sources\install.wim" -ErrorAction Stop
-    if ($wimPath) {
-        Write-Host ("[OK] WIM file validation successful: $($wimPath.Count) images found") -ForegroundColor Green
-        Write-Log -msg "WIM validation passed: $($wimPath.Count) images found"
+    $wimPath = @(Test-WIDImage -ImagePath (Join-Path $destinationPath "sourcesinstall.wim"))
+    Write-Host ("[OK] WIM file validation successful: $($wimPath.Count) images found") -ForegroundColor Green
+    Write-Log -msg "WIM validation passed: $($wimPath.Count) image(s) found"
 
-        # Force a filesystem sync to ensure all changes are written to disk
-        [System.IO.File]::OpenWrite("$destinationPath\sources\install.wim").Close()
-        # Add a small delay to ensure file operations are complete
-        Start-Sleep -Seconds 3
-    } else {
-        Write-Warning "WIM file validation returned no images"
-        Write-Log -msg "WIM validation warning: No images returned"
+    # Preserve the existing post-export filesystem sync and settling delay.
+    [System.IO.File]::OpenWrite((Join-Path $destinationPath "sourcesinstall.wim")).Close()
+    Start-Sleep -Seconds 3
+}
+catch {
+    Write-Host "Error: WIM file validation failed - $($_.Exception.Message)" -ForegroundColor Red
+    Write-Log -msg "WIM validation failed; aborting before boot.wim servicing and ISO creation: $($_.Exception.Message)"
+
+    try {
+        Dismount-DiskImage -ImagePath $isoFilePath -ErrorAction Stop | Out-Null
     }
-} catch {
-    Write-Host "Error: WIM file validation failed - $($_)" -ForegroundColor Red
-    Write-Log -msg "WIM validation failed: $_"
+    catch {
+        Write-Log -msg "Failed to dismount the source ISO after WIM validation failure: $_"
+    }
+
+    try {
+        Remove-TempFiles
+    }
+    catch {
+        Write-Log -msg "Temporary workspace or mount directory was preserved after WIM validation failure: $_"
+    }
+
+    Pause
+    Exit 1
 }
 
 # Service boot.wim only after install.wim has been fully committed,
@@ -3507,13 +3333,7 @@ if ($bootServicingRequested) {
             throw "The dedicated boot.wim mount directory is missing: '$bootMountDir'."
         }
 
-        Assert-NoRegisteredDismMounts
-        $remainingMountFiles = @(Get-ChildItem -LiteralPath $bootMountDir -Force -ErrorAction Stop)
-        if ($remainingMountFiles.Count -gt 0) {
-            throw "'$bootMountDir' is not empty after install.wim was unmounted. Manual inspection is required."
-        }
-
-        Mount-WindowsImageWithOption -ImagePath $bootWimPath -Index 2 -Path $bootMountDir -Optimize $DoOptimizeMount
+        Mount-WIDImage -ImagePath $bootWimPath -Index 2 -MountPath $bootMountDir -DismPath $script:NativeDismPath -Optimize $DoOptimizeMount -UseNativeDism:($useDISM -ieq 'yes')
         $bootImageMounted = $true
 
         if ($DoTPMBypass) {
@@ -3573,11 +3393,11 @@ if ($bootServicingRequested) {
         if ($bootImageMounted) {
             try {
                 if ($bootServiceFailure) {
-                    Invoke-DismFailsafe {Dismount-WindowsImage -Path $bootMountDir -Discard} {& $script:NativeDismPath /unmount-image /mountdir:$bootMountDir /discard}
+                    Dismount-WIDImage -MountPath $bootMountDir -Mode Discard -DismPath $script:NativeDismPath -UseNativeDism:($useDISM -ieq 'yes')
                     Write-Log -msg "Discarded boot.wim after servicing failure"
                 }
                 else {
-                    Invoke-DismFailsafe {Dismount-WindowsImage -Path $bootMountDir -Save} {& $script:NativeDismPath /unmount-image /mountdir:$bootMountDir /commit}
+                    Dismount-WIDImage -MountPath $bootMountDir -Mode Save -DismPath $script:NativeDismPath -UseNativeDism:($useDISM -ieq 'yes')
                     Write-Log -msg "boot.wim changes committed successfully"
                 }
 
@@ -3591,7 +3411,7 @@ if ($bootServicingRequested) {
                 Write-Log -msg "Failed to release boot.wim mount: $($_.Exception.Message)"
 
                 try {
-                    Invoke-DismFailsafe {Dismount-WindowsImage -Path $bootMountDir -Discard} {& $script:NativeDismPath /unmount-image /mountdir:$bootMountDir /discard}
+                    Dismount-WIDImage -MountPath $bootMountDir -Mode Discard -DismPath $script:NativeDismPath -UseNativeDism:($useDISM -ieq 'yes')
                     $bootImageMounted = $false
                     Write-Log -msg "Discard fallback released boot.wim mount"
                 }
