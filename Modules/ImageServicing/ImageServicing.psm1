@@ -148,7 +148,8 @@ function Invoke-WIDServicingOperation {
         [string]$PowerShellCommandName,
         [Parameter(Mandatory = $true)][ValidateNotNullOrEmpty()][string]$Operation,
         [switch]$UseNativeDism,
-        [switch]$AcceptCompletedPowerShellFailure
+        [switch]$AcceptCompletedPowerShellFailure,
+        [switch]$ShowNativeOutput
     )
 
     if (-not (Test-Path -LiteralPath $DismPath -PathType Leaf)) {
@@ -229,11 +230,17 @@ function Invoke-WIDServicingOperation {
         }
     }
 
-    # Do not capture, merge, or pipe native DISM streams: its live console progress must remain visible.
+    # Only long-running lifecycle/cleanup operations are allowed to write native
+    # DISM output to the console. Keep all other operation output silent.
     $previousErrorActionPreference = $ErrorActionPreference
     try {
         $ErrorActionPreference = 'Continue'
-        & $DismPath @DismArguments
+        if ($ShowNativeOutput) {
+            & $DismPath @DismArguments
+        }
+        else {
+            & $DismPath @DismArguments *> $null
+        }
         $nativeExitCode = $LASTEXITCODE
     }
     finally {
@@ -342,7 +349,7 @@ function Mount-WIDImage {
         return (@(Get-ChildItem -LiteralPath $MountPath -Force -ErrorAction Stop).Count -eq 0)
     }
 
-    Invoke-WIDServicingOperation -PowerShellCommand $powerShellCommand -DismPath $DismPath -DismArguments $dismArguments -VerifyCompletion $verifyCompletion -VerifySafeToRetry $verifySafeToRetry -PowerShellCommandName 'Mount-WindowsImage' -Operation "mount of '$ImagePath' (index $Index)" -UseNativeDism:$UseNativeDism -AcceptCompletedPowerShellFailure
+    Invoke-WIDServicingOperation -PowerShellCommand $powerShellCommand -DismPath $DismPath -DismArguments $dismArguments -VerifyCompletion $verifyCompletion -VerifySafeToRetry $verifySafeToRetry -PowerShellCommandName 'Mount-WindowsImage' -Operation "mount of '$ImagePath' (index $Index)" -UseNativeDism:$UseNativeDism -AcceptCompletedPowerShellFailure -ShowNativeOutput
 }
 
 function Dismount-WIDImage {
@@ -405,7 +412,7 @@ function Dismount-WIDImage {
     }
 
     $acceptCompletedPowerShellFailure = ($Mode -eq 'Discard')
-    Invoke-WIDServicingOperation -PowerShellCommand $powerShellCommand -DismPath $DismPath -DismArguments $dismArguments -VerifyCompletion $verifyCompletion -VerifySafeToRetry $verifySafeToRetry -PowerShellCommandName 'Dismount-WindowsImage' -Operation "$Mode dismount of '$normalizedMountPath'" -UseNativeDism:$UseNativeDism -AcceptCompletedPowerShellFailure:$acceptCompletedPowerShellFailure
+    Invoke-WIDServicingOperation -PowerShellCommand $powerShellCommand -DismPath $DismPath -DismArguments $dismArguments -VerifyCompletion $verifyCompletion -VerifySafeToRetry $verifySafeToRetry -PowerShellCommandName 'Dismount-WindowsImage' -Operation "$Mode dismount of '$normalizedMountPath'" -UseNativeDism:$UseNativeDism -AcceptCompletedPowerShellFailure:$acceptCompletedPowerShellFailure -ShowNativeOutput
 }
 
 
@@ -718,7 +725,7 @@ function Invoke-WIDComponentCleanup {
 
     # Cleanup may partially change the component store before a cmdlet error.
     # Do not replay an operation whose intermediate state cannot be queried reliably.
-    Invoke-WIDServicingOperation -PowerShellCommand $powerShellCommand -DismPath $DismPath -DismArguments $dismArguments -PowerShellCommandName 'Repair-WindowsImage' -Operation "component cleanup of '$MountPath'" -UseNativeDism:$UseNativeDism
+    Invoke-WIDServicingOperation -PowerShellCommand $powerShellCommand -DismPath $DismPath -DismArguments $dismArguments -PowerShellCommandName 'Repair-WindowsImage' -Operation "component cleanup of '$MountPath'" -UseNativeDism:$UseNativeDism -ShowNativeOutput
 }
 
 
