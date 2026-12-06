@@ -597,7 +597,8 @@ function Remove-WIDWindowsPackage {
             [string]::Equals([string]$_.PackageName, $PackageName, [System.StringComparison]::OrdinalIgnoreCase
             )
         })
-        return ($matches.Count -eq 0)
+        if ($matches.Count -eq 0) { return $true }
+        return ($matches.Count -eq 1 -and ([string]$matches[0].PackageState).Trim() -ieq 'Not Present')
     }
     $verifySafeToRetry = {
         $matches = @(Get-WindowsPackage -Path $MountPath -ErrorAction Stop | Where-Object {
