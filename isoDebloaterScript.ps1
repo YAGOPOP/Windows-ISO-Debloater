@@ -746,7 +746,7 @@ function Move-WIMOutputFile {
     $backupPath = "$temporaryPath.bak"
 
     try {
-        Copy-Item -LiteralPath $sourceFullPath -Destination $temporaryPath -ErrorAction Stop
+        Copy-Item -LiteralPath $sourceFullPath -Destination $temporaryPath -ErrorAction Stop | Out-Null
 
         $sourceLength = (Get-Item -LiteralPath $sourceFullPath -ErrorAction Stop).Length
         $temporaryLength = (Get-Item -LiteralPath $temporaryPath -ErrorAction Stop).Length
@@ -3500,11 +3500,33 @@ if ($BuildMode -eq "WIMOnly") {
     if (-not [string]::IsNullOrWhiteSpace($WimOutputPath)) {
         try {
             $resolvedWimOutputPath = Resolve-OutputWIMPath -Path $WimOutputPath
-            $finalWimPath = Move-WIMOutputFile -SourcePath $workspaceWimPath -DestinationPath $resolvedWimOutputPath -AllowOverwrite
-            if ($finalWimPath -ine [System.IO.Path]::GetFullPath($workspaceWimPath)) {
-                $script:PreserveWimPath = $null
+            $allowWimOverwrite = $false
+
+            if (Test-Path -LiteralPath $resolvedWimOutputPath -PathType Leaf) {
+                if ($noPrompt) {
+                    throw "The destination WIM already exists. NoPrompt mode cannot ask for overwrite confirmation: '$resolvedWimOutputPath'."
+                }
+
+                $allowWimOverwrite = Get-Confirmation -Question "The destination file already exists. Overwrite it?" -DefaultValue $false
+                if (-not $allowWimOverwrite) {
+                    Write-Host "Overwrite declined. The generated WIM remains at its current location." -ForegroundColor Yellow
+                    Write-Log -msg "WIM overwrite declined; retaining '$workspaceWimPath'"
+                }
             }
-            Write-Host "Validated install.wim moved to: $finalWimPath" -ForegroundColor Green
+
+            if (-not (Test-Path -LiteralPath $resolvedWimOutputPath -PathType Leaf) -or $allowWimOverwrite) {
+                if ($allowWimOverwrite) {
+                    $finalWimPath = Move-WIMOutputFile -SourcePath $workspaceWimPath -DestinationPath $resolvedWimOutputPath -AllowOverwrite
+                }
+                else {
+                    $finalWimPath = Move-WIMOutputFile -SourcePath $workspaceWimPath -DestinationPath $resolvedWimOutputPath
+                }
+
+                if ($finalWimPath -ine [System.IO.Path]::GetFullPath($workspaceWimPath)) {
+                    $script:PreserveWimPath = $null
+                }
+                Write-Host "Validated install.wim moved to: $finalWimPath" -ForegroundColor Green
+            }
         }
         catch {
             $wimMoveFailed = $true
