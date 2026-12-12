@@ -144,7 +144,7 @@ if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdenti
             # Use resolved paths for isoPath and outputISO
             if ($_.Key -eq 'isoPath' -and $isoPath) { $params += "-$($_.Key)", "`"$isoPath`"" }
             elseif ($_.Key -eq 'outputISO' -and $outputISO) { $params += "-$($_.Key)", "`"$outputISO`"" }
-            elseif ($_.Key -eq 'WimOutputPath' -and $WimOutputPath) { $params += "-$($_.Key)", ('"' + $WimOutputPath + '"') }
+            elseif ($_.Key -eq 'WimOutputPath' -and $WimOutputPath) { $params += "-$($_.Key)", "`"$WimOutputPath`"" }
             elseif ($_.Key -eq 'AppxProfilePath' -and $AppxProfilePath) { $params += "-$($_.Key)", "`"$AppxProfilePath`"" }
             elseif ($_.Key -eq 'CapabilitiesProfilePath' -and $CapabilitiesProfilePath) { $params += "-$($_.Key)", "`"$CapabilitiesProfilePath`"" }
             elseif ($_.Key -eq 'WindowsPackagesProfilePath' -and $WindowsPackagesProfilePath) { $params += "-$($_.Key)", "`"$WindowsPackagesProfilePath`"" }
@@ -422,7 +422,7 @@ function Test-InternetConnection {
         Start-Sleep -Seconds $retryDelay
     }
     Write-Host "`nInternet connection not available after $maxAttempts attempts." -ForegroundColor Red
-    Write-Host "A working internet connection is required to download oscdimg.exe."
+    Write-Host "A working internet connection is required to download optional build resources."
     Write-Host "Check your connection and try again."
 
     while ($true) {
