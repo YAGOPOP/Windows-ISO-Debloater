@@ -3499,34 +3499,15 @@ if ($BuildMode -eq "WIMOnly") {
 
     if (-not [string]::IsNullOrWhiteSpace($WimOutputPath)) {
         try {
+            # An explicit output path is an instruction to move without further prompts.
+            # Replace an existing destination atomically only after the copied WIM validates.
             $resolvedWimOutputPath = Resolve-OutputWIMPath -Path $WimOutputPath
-            $allowWimOverwrite = $false
+            $finalWimPath = Move-WIMOutputFile -SourcePath $workspaceWimPath -DestinationPath $resolvedWimOutputPath -AllowOverwrite
 
-            if (Test-Path -LiteralPath $resolvedWimOutputPath -PathType Leaf) {
-                if ($noPrompt) {
-                    throw "The destination WIM already exists. NoPrompt mode cannot ask for overwrite confirmation: '$resolvedWimOutputPath'."
-                }
-
-                $allowWimOverwrite = Get-Confirmation -Question "The destination file already exists. Overwrite it?" -DefaultValue $false
-                if (-not $allowWimOverwrite) {
-                    Write-Host "Overwrite declined. The generated WIM remains at its current location." -ForegroundColor Yellow
-                    Write-Log -msg "WIM overwrite declined; retaining '$workspaceWimPath'"
-                }
+            if ($finalWimPath -ine [System.IO.Path]::GetFullPath($workspaceWimPath)) {
+                $script:PreserveWimPath = $null
             }
-
-            if (-not (Test-Path -LiteralPath $resolvedWimOutputPath -PathType Leaf) -or $allowWimOverwrite) {
-                if ($allowWimOverwrite) {
-                    $finalWimPath = Move-WIMOutputFile -SourcePath $workspaceWimPath -DestinationPath $resolvedWimOutputPath -AllowOverwrite
-                }
-                else {
-                    $finalWimPath = Move-WIMOutputFile -SourcePath $workspaceWimPath -DestinationPath $resolvedWimOutputPath
-                }
-
-                if ($finalWimPath -ine [System.IO.Path]::GetFullPath($workspaceWimPath)) {
-                    $script:PreserveWimPath = $null
-                }
-                Write-Host "Validated install.wim moved to: $finalWimPath" -ForegroundColor Green
-            }
+            Write-Host "Validated install.wim moved to: $finalWimPath" -ForegroundColor Green
         }
         catch {
             $wimMoveFailed = $true
