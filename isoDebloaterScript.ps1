@@ -3298,8 +3298,14 @@ $driverSourcePath = $null
 
 if ($DoDriverIntegrate) {
     Write-Host "Preparing Intel RST/VMD Drivers..." -ForegroundColor Cyan
-    Write-Host "Drivers will be added to install.wim now and boot.wim after install.wim is released." -ForegroundColor DarkGray
-    Write-Log -msg "Starting sequential Intel RST/VMD driver integration"
+    if ($BuildMode -eq "ISO") {
+        Write-Host "Drivers will be added to install.wim now and boot.wim after install.wim is released." -ForegroundColor DarkGray
+        Write-Log -msg "Starting sequential Intel RST/VMD driver integration"
+    }
+    else {
+        Write-Host "Drivers will be added to install.wim only." -ForegroundColor DarkGray
+        Write-Log -msg "Starting Intel RST/VMD driver integration for WIM-only output"
+    }
 
     $driverTempPath = Join-Path -Path $script:WorkRoot -ChildPath 'drivers'
     $driverZipPath = Join-Path -Path $driverTempPath -ChildPath 'drivers.zip'
@@ -3591,7 +3597,7 @@ if ($BuildMode -eq "WIMOnly") {
 
 # Service boot.wim only after install.wim has been fully committed,
 # exported, and validated. TPM bypass and driver injection share one mount.
-$bootServicingRequested = ($DoTPMBypass -or $DoDriverIntegrate)
+$bootServicingRequested = ($BuildMode -eq "ISO" -and ($DoTPMBypass -or $DoDriverIntegrate))
 
 if ($bootServicingRequested) {
     Write-Host "Servicing boot.wim..." -ForegroundColor Cyan
