@@ -34,6 +34,136 @@ param(
 
 $noISOWasSpecified = $PSBoundParameters.ContainsKey('NoISO')
 
+# Resolve an explicit output filename or path using the selected result format.
+function Resolve-OutputPath {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Path,
+
+        [ValidateSet("iso", "wim", "esd")]
+        [string]$ExpectedExtension = "iso"
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Path)) {
+        throw "The output path cannot be empty."
+    }
+
+    $requestedPath = $Path.Trim()
+    $originalFileName = [System.IO.Path]::GetFileName($requestedPath)
+    if ([string]::IsNullOrWhiteSpace($originalFileName)) {
+        throw "The output path must include a filename."
+    }
+
+    $invalidFileNameChars = [System.IO.Path]::GetInvalidFileNameChars()
+    if ($originalFileName.IndexOfAny($invalidFileNameChars) -ge 0) {
+        throw "The output filename contains characters that are not valid on this system."
+    }
+
+    $requiredExtension = ".$ExpectedExtension"
+    if ([System.IO.Path]::GetExtension($requestedPath) -ine $requiredExtension) {
+        # Append the required extension; never strip or replace the supplied filename.
+        $requestedPath += $requiredExtension
+    }
+
+    if ([System.IO.Path]::IsPathRooted($requestedPath)) {
+        $resolvedPath = [System.IO.Path]::GetFullPath($requestedPath)
+    }
+    else {
+        $relativeDirectory = Split-Path -Path $requestedPath -Parent
+        if ([string]::IsNullOrWhiteSpace($relativeDirectory)) {
+            # Bare filenames are saved beside the script.
+            $resolvedPath = Join-Path -Path $scriptDirectory -ChildPath $requestedPath
+        }
+        else {
+            # Relative paths containing a directory use the caller's working directory.
+            $resolvedPath = Join-Path -Path (Get-Location).Path -ChildPath $requestedPath
+        }
+        $resolvedPath = [System.IO.Path]::GetFullPath($resolvedPath)
+    }
+
+    $parentDirectory = Split-Path -Path $resolvedPath -Parent
+    if (-not (Test-Path -LiteralPath $parentDirectory -PathType Container)) {
+        throw "Output directory does not exist: $parentDirectory"
+    }
+    if (Test-Path -LiteralPath $resolvedPath -PathType Container) {
+        throw "The output path refers to a directory: $resolvedPath"
+    }
+    if (Test-Path -LiteralPath $resolvedPath -PathType Leaf) {
+        $existingOutput = Get-Item -LiteralPath $resolvedPath -Force -ErrorAction Stop
+        if ($existingOutput.Attributes -band [System.IO.FileAttributes]::ReadOnly) {
+            throw "The output file is read-only: $resolvedPath"
+        }
+        $existingStream = $null
+        try {
+            $existingStream = [System.IO.File]::Open(
+                $resolvedPath,
+                [System.IO.FileMode]::Open,
+                [System.IO.FileAccess]::Write,
+                [System.IO.FileShare]::ReadWrite
+            )
+        }
+        catch {
+            throw "The existing output file is not writable: $resolvedPath. $($_.Exception.Message)"
+        }
+        finally {
+            if ($null -ne $existingStream) {
+                $existingStream.Dispose()
+            }
+        }
+    }
+
+    return $resolvedPath
+}
+
+# Check that a destination directory is writable before any image servicing starts.
+function Test-OutputDestination {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Path,
+
+        [Parameter(Mandatory = $true)]
+        [ValidateSet("iso", "wim", "esd")]
+        [string[]]$ExpectedExtensions
+    )
+
+    $resolvedPaths = @(
+        foreach ($extension in $ExpectedExtensions) {
+            Resolve-OutputPath -Path $Path -ExpectedExtension $extension
+        }
+    )
+
+    # All candidate output formats share the same parent directory.
+    $destinationDirectory = Split-Path -Path $resolvedPaths[0] -Parent
+    $probePath = Join-Path -Path $destinationDirectory -ChildPath (".wid-output-check-$([guid]::NewGuid().ToString('N')).tmp")
+    $probeStream = $null
+
+    try {
+        $probeStream = [System.IO.File]::Open(
+            $probePath,
+            [System.IO.FileMode]::CreateNew,
+            [System.IO.FileAccess]::Write,
+            [System.IO.FileShare]::None
+        )
+        $probeStream.Dispose()
+        $probeStream = $null
+    }
+    catch {
+        throw "Output directory is not writable: $destinationDirectory. $($_.Exception.Message)"
+    }
+    finally {
+        if ($null -ne $probeStream) {
+            $probeStream.Dispose()
+        }
+        if (Test-Path -LiteralPath $probePath -PathType Leaf) {
+            Remove-Item -LiteralPath $probePath -Force -ErrorAction Stop
+        }
+    }
+
+    return $resolvedPaths
+}
+
 if (-not [string]::IsNullOrWhiteSpace($winEdition)) {
     $requestedEditionIndex = 0
     if (-not [int]::TryParse($winEdition, [ref]$requestedEditionIndex) -or $requestedEditionIndex -lt 1) {
@@ -250,6 +380,38 @@ function Write-Log {
             } else { $content = $content -replace '\s{2,}', ' ' }
         }
         if ($content) { Add-Content -Path "$logFilePath" -Value "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') - $content" }
+    }
+}
+
+# Validate a supplied output path before ADK discovery, downloads, or image mounting.
+# In interactive NoISO mode, ESD/WIM may still be selected later, so validate both resulting filenames.
+if (-not [string]::IsNullOrWhiteSpace($output)) {
+    $expectedOutputExtensions = if ($NoISO -eq "no") {
+        @("iso")
+    }
+    elseif ($ESDConvert -eq "yes") {
+        @("esd")
+    }
+    elseif ($ESDConvert -eq "no") {
+        @("wim")
+    }
+    else {
+        @("wim", "esd")
+    }
+
+    try {
+        $validatedOutputPaths = @(Test-OutputDestination -Path $output -ExpectedExtensions $expectedOutputExtensions)
+        foreach ($validatedPath in $validatedOutputPaths) {
+            Write-Host "Output destination validated: $validatedPath" -ForegroundColor Green
+            Write-Log -msg "Output destination preflight passed: $validatedPath"
+        }
+    }
+    catch {
+        Write-Host ([Environment]::NewLine + "Invalid output path: $($_.Exception.Message)") -ForegroundColor Red
+        Write-Log -msg "Output preflight failed: $($_.Exception.Message)"
+        Write-Error "Output preflight failed. Image processing has not started."
+        Pause
+        Exit 1
     }
 }
 
@@ -626,55 +788,6 @@ function Select-OutputISOFile {
     finally {
         $dialog.Dispose()
     }
-}
-
-# Resolve an explicit output filename or path using the selected result format.
-function Resolve-OutputPath {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory = $true)]
-        [string]$Path,
-
-        [ValidateSet("iso", "wim", "esd")]
-        [string]$ExpectedExtension = "iso"
-    )
-
-    if ([string]::IsNullOrWhiteSpace($Path)) {
-        throw "The output path cannot be empty."
-    }
-
-    $requestedPath = $Path
-    $requiredExtension = ".$ExpectedExtension"
-    if ([System.IO.Path]::GetExtension($requestedPath) -ine $requiredExtension) {
-        # Append the required extension; never strip or replace the supplied filename.
-        $requestedPath += $requiredExtension
-    }
-
-    if ([System.IO.Path]::IsPathRooted($requestedPath)) {
-        $resolvedPath = [System.IO.Path]::GetFullPath($requestedPath)
-    }
-    else {
-        $relativeDirectory = Split-Path -Path $requestedPath -Parent
-        if ([string]::IsNullOrWhiteSpace($relativeDirectory)) {
-            # Bare filenames are saved beside the script.
-            $resolvedPath = Join-Path -Path $scriptDirectory -ChildPath $requestedPath
-        }
-        else {
-            # Relative paths containing a directory use the caller's working directory.
-            $resolvedPath = Join-Path -Path (Get-Location).Path -ChildPath $requestedPath
-        }
-        $resolvedPath = [System.IO.Path]::GetFullPath($resolvedPath)
-    }
-
-    $parentDirectory = Split-Path -Path $resolvedPath -Parent
-    if (-not (Test-Path -LiteralPath $parentDirectory -PathType Container)) {
-        throw "Output directory does not exist: $parentDirectory"
-    }
-    if (Test-Path -LiteralPath $resolvedPath -PathType Container) {
-        throw "The output path refers to a directory: $resolvedPath"
-    }
-
-    return $resolvedPath
 }
 
 # Save As dialog for the modified install.wim.
@@ -3698,7 +3811,7 @@ if ($NoISO -eq "yes") {
 
     if (-not [string]::IsNullOrWhiteSpace($output)) {
         try {
-            # The existing  parameter accepts either WIM or ESD output.
+            # The unified output parameter accepts either WIM or ESD output.
             $resolvedImageOutputPath = Resolve-OutputPath -Path $output -ExpectedExtension $imageExtension
             $finalImageOutputPath = Move-WIMOutputFile -SourcePath $workspaceImagePath -DestinationPath $resolvedImageOutputPath -ImageExtension $imageExtension -AllowOverwrite
 
