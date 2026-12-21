@@ -77,7 +77,8 @@ You can also use **Code → Download ZIP** on [this repository](https://github.c
 -noPrompt                         # Run without interactive prompts
 -isoPath "path\to\windows.iso"   # Source Windows ISO
 -winEdition 6                      # Numeric image index to process (from the listed install.wim/install.esd images)
--outputISO "D:\ISO\output.iso"  # Destination ISO (required with -noPrompt)
+-NoISO "yes"                      # Do not create an ISO; save a standalone WIM/ESD [Default: no]
+-output "D:\ISO\output.iso"     # Final output file (required with -noPrompt; extension follows the output format)
 
 # Optional customization parameters
 -useDISM "yes"                    # Use native DISM.exe instead of PowerShell DISM cmdlets
@@ -96,15 +97,15 @@ You can also use **Code → Download ZIP** on [this repository](https://github.c
 -WindowsPackagesMode "Recommended" # Recommended, Interactive, or CustomProfile
 -WindowsPackagesProfilePath "path\profile.json" # Windows package JSON keep profile; used with CustomProfile
 -AIRemove "yes"                   # Remove optional AI components on Windows 11 [Default: yes]
--TPMBypass "yes"                  # Apply LabConfig setup-check bypass [Default: yes]
+-TPMBypass "yes"                  # Apply LabConfig setup-check bypass in ISO mode [Default: yes]
 -DisableDeviceEncryption "yes"    # Prevent automatic Device Encryption [Default: yes]
 -UserFoldersEnable "yes"          # Restore user folders in Explorer [Default: yes]
 -DriverIntegrate "yes"            # Integrate drivers from the Drivers folder [Default: no]
 -ESDConvert "yes"                 # Convert install.wim to install.esd [Default: no]
--useOscdimg "yes"                 # Use oscdimg.exe to create the ISO [Default: yes]
+-useOscdimg "yes"                 # Use oscdimg.exe for ISO creation (ignored with -NoISO yes) [Default: yes]
 ```
 
-When `-noPrompt` is used, `-isoPath`, `-winEdition`, and `-outputISO` are required. `-winEdition` must be a positive numeric image index from the displayed `install.wim`/`install.esd` list; localized edition names are not accepted. Any optional setting not supplied uses its documented default; AppX, Windows capability, and Windows package removal use their respective Recommended profiles when enabled. The Interactive AppX, Capabilities, and Windows Packages modes require a desktop session and cannot be combined with `-noPrompt`. For unattended CustomProfile mode, supply the matching `-AppxProfilePath`, `-CapabilitiesProfilePath`, or `-WindowsPackagesProfilePath`. Windows Packages removal is disabled by default and runs only when `-WindowsPackagesRemove yes` is supplied. In interactive mode, the script asks about the options that have prompts and opens a **Save As** dialog for the output ISO.
+When `-noPrompt` is used, `-isoPath`, `-winEdition`, and `-output` are required in both modes. `-NoISO` accepts `yes` or `no` and defaults to `no`, preserving the standard ISO build. With `-NoISO yes`, no output ISO is created; the selected edition is exported as a standalone WIM or ESD and `-output` names that image. Its extension is chosen from the actual output format: a matching `.wim` or `.esd` is kept unchanged; a missing or different extension is appended (for example, `image.iso.wim`). ISO-only options such as `-TPMBypass` and `-useOscdimg` are not requested, used, or validated in NoISO mode. `-winEdition` must be a positive numeric image index from the displayed `install.wim`/`install.esd` list; localized edition names are not accepted. Any optional setting not supplied uses its documented default; AppX, Windows capability, and Windows package removal use their respective Recommended profiles when enabled. The Interactive AppX, Capabilities, and Windows Packages modes require a desktop session and cannot be combined with `-noPrompt`. For unattended CustomProfile mode, supply the matching `-AppxProfilePath`, `-CapabilitiesProfilePath`, or `-WindowsPackagesProfilePath`. Windows Packages removal is disabled by default and runs only when `-WindowsPackagesRemove yes` is supplied. In interactive mode, when `-NoISO` is omitted, the script asks whether to skip ISO creation. ISO mode opens a **Save As** dialog for the ISO; NoISO mode lets you keep the standalone image in the workspace or move it through a **Save As** dialog.
 
 Examples:
 
@@ -142,8 +143,14 @@ Examples:
 # Apply a saved custom Windows package keep profile
 .\isoDebloaterScript.ps1 -WindowsPackagesRemove yes -WindowsPackagesMode CustomProfile -WindowsPackagesProfilePath ".\Profiles\WindowsPackages\MyProfile.json"
 
-# Fully automated with the recommended AppX profile and defaults for other optional settings
-.\isoDebloaterScript.ps1 -noPrompt -isoPath "C:\ISO\Windows.iso" -winEdition 6 -outputISO "D:\ISO\Windows-custom.iso"
+# Fully automated ISO build with the recommended AppX profile and defaults for other optional settings
+.\isoDebloaterScript.ps1 -noPrompt -isoPath "C:\ISO\Windows.iso" -winEdition 6 -output "D:\ISO\Windows-custom.iso"
+
+# Fully automated standalone WIM build (no output ISO)
+.\isoDebloaterScript.ps1 -noPrompt -NoISO yes -isoPath "C:\ISO\Windows.iso" -winEdition 6 -output "D:\Images\Windows-custom.wim"
+
+# Fully automated standalone ESD build (no output ISO)
+.\isoDebloaterScript.ps1 -noPrompt -NoISO yes -ESDConvert yes -isoPath "C:\ISO\Windows.iso" -winEdition 6 -output "D:\Images\Windows-custom.esd"
 
 # Disable optimized image mounting and allow automatic Windows Updates
 .\isoDebloaterScript.ps1 -OptimizeMount no -DisableAutoUpdate no
@@ -170,9 +177,9 @@ Examples:
 2. Select the source Windows ISO and the Windows image/edition to process.
 3. Review the removal and customization options.
 4. The script mounts the image, applies the selected changes, and exports the modified image.
-5. In interactive mode, choose the output location in the **Save As** dialog. In automated mode, provide `-outputISO`.
+5. The final artifact is an ISO by default. Set `-NoISO yes` to produce only a WIM/ESD. In interactive mode, choose the ISO location in the **Save As** dialog or keep/move the standalone image. In automated mode, provide `-output`.
 
-A bare output filename is saved beside the script. A relative path containing a directory is resolved from the current working directory. An absolute path is used as supplied.
+A bare `-output` filename is saved beside the script. A relative path containing a directory is resolved from the current working directory. An absolute path is used as supplied. The required extension is `.iso` in the default mode and `.wim`/`.esd` in NoISO mode; a different or missing extension is appended to the supplied filename. Before image processing starts, the script checks that the filename is valid, the destination directory exists and is writable, and an existing destination file is not read-only or locked against writing. If validation fails, the script exits without mounting or modifying the Windows image.
 
 The optimized mount option uses the DISM `-Optimize` PowerShell switch (or `/Optimize` with native DISM; there is no `-Optimized` cmdlet switch). It reduces initial mount time by deferring some work until directories are first accessed. The Windows Update option sets the documented machine policy `NoAutoUpdate=1`; manual update checks may still be initiated by an administrator. The Netherlands option writes an `Oobe.xml` file to `Windows\\System32\\Oobe\\Info` with `<location>176</location>`, which preselects the country/region but does not force the user to keep it.
 
