@@ -5,9 +5,10 @@ try {
     $isoDebloaterPs1 = @'
 param(
     [switch]$noPrompt,
+    [ValidateSet("yes", "no")][string]$NoISO = "no",
     [string]$isoPath = "",
     [string]$winEdition = "",
-    [string]$outputISO = "",
+    [string]$output = "",
     [ValidateSet("yes", "no")]$useDISM = "",
     [ValidateSet("yes", "no")]$AppxRemove = "",
     [ValidateSet("yes", "no")]$InstallWindowsTerminal = "",
@@ -15,7 +16,7 @@ param(
     [ValidateSet("yes", "no")]$OnedriveRemove = "",
     [ValidateSet("yes", "no")]$EDGERemove = "",
     [ValidateSet("yes", "no")]$AIRemove = "",
-    [ValidateSet("yes", "no")]$TPMBypass = "",
+    [string]$TPMBypass = "",
     [ValidateSet("yes", "no")]$UserFoldersEnable = "",
     [ValidateSet("yes", "no")]$DriverIntegrate = "",
     [ValidateSet("yes", "no")]$ESDConvert = "",
@@ -47,9 +48,9 @@ if ($isoPath -and -not [System.IO.Path]::IsPathRooted($isoPath)) {
     }
 }
 
-if ($outputISO -and -not [System.IO.Path]::IsPathRooted($outputISO)) {
-    $resolvedPath = Join-Path -Path (Get-Location).Path -ChildPath $outputISO
-    $outputISO = [System.IO.Path]::GetFullPath($resolvedPath)
+if ($output -and -not [System.IO.Path]::IsPathRooted($output)) {
+    $resolvedPath = Join-Path -Path (Get-Location).Path -ChildPath $output
+    $output = [System.IO.Path]::GetFullPath($resolvedPath)
 }
 
 $params = @()
@@ -58,7 +59,7 @@ $PSBoundParameters.GetEnumerator() | ForEach-Object {
     elseif ($_.Value -is [string] -and $_.Value) { 
         # Use resolved paths
         if ($_.Key -eq 'isoPath' -and $isoPath) { $params += "-$($_.Key)", "`"$isoPath`"" }
-        elseif ($_.Key -eq 'outputISO' -and $outputISO) { $params += "-$($_.Key)", "`"$outputISO`"" }
+        elseif ($_.Key -eq 'output' -and $output) { $params += "-$($_.Key)", "`"$output`"" }
         else { $params += "-$($_.Key)", "`"$($_.Value)`"" }
     }
 }
