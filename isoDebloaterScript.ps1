@@ -317,6 +317,10 @@ function Initialize-WorkDirectory {
 
     $createImageMountRoot = $null -eq $mountRootItem
     if (-not $createImageMountRoot) {
+        if (-not $mountRootItem.PSIsContainer) {
+            throw "'$script:ImageMountRoot' exists but is not a directory. Refusing to use it."
+        }
+
         if ($mountRootItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
             throw "'$script:ImageMountRoot' is a reparse point. Refusing to use it; manual inspection is required."
         }
