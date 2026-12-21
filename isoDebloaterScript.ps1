@@ -464,14 +464,30 @@ function Initialize-WorkDirectory {
         Assert-WIDMountState -DismPath $script:NativeDismPath -NoRegisteredMounts | Out-Null
     Write-Log -msg "DISM mount state verified: no registered image mounts"
 
-    # Never reuse or delete a pre-existing C:\WIDmnt directory. Its contents
-    # may belong to a stale or unrelated servicing operation.
-    if (Test-Path -LiteralPath $script:ImageMountRoot) {
+    # Reuse an existing mount directory only when it is a real, empty directory.
+    # Do not follow reparse points or modify any pre-existing contents.
+    $mountRootItem = $null
+    try {
         $mountRootItem = Get-Item -LiteralPath $script:ImageMountRoot -Force -ErrorAction Stop
-        if ($mountRootItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
-            throw "'$script:ImageMountRoot' is a reparse point. Manual inspection is required."
+    }
+    catch [System.Management.Automation.ItemNotFoundException] {
+        # The directory does not exist and will be created after the workspace is prepared.
+    }
+
+    $createImageMountRoot = $null -eq $mountRootItem
+    if (-not $createImageMountRoot) {
+        if (-not $mountRootItem.PSIsContainer) {
+            throw "'$script:ImageMountRoot' exists but is not a directory. Refusing to use it."
         }
-        throw "'$script:ImageMountRoot' already exists. Inspect it and remove it manually before running this script."
+
+        if ($mountRootItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+            throw "'$script:ImageMountRoot' is a reparse point. Refusing to use it; manual inspection is required."
+        }
+
+        $mountRootContents = @(Get-ChildItem -LiteralPath $script:ImageMountRoot -Force -ErrorAction Stop)
+        if ($mountRootContents.Count -gt 0) {
+            throw "'$script:ImageMountRoot' is not empty. Refusing to modify its contents; manual inspection is required."
+        }
     }
 
     $workRoot = [System.IO.Path]::GetFullPath($script:WorkRoot).TrimEnd('\')
@@ -491,12 +507,18 @@ function Initialize-WorkDirectory {
     }
 
     New-Item -ItemType Directory -Path $workRoot -ErrorAction Stop | Out-Null
-    New-Item -ItemType Directory -Path $script:ImageMountRoot -ErrorAction Stop | Out-Null
+    if ($createImageMountRoot) {
+        New-Item -ItemType Directory -Path $script:ImageMountRoot -ErrorAction Stop | Out-Null
+        $mountRootStatus = "Physical image mount directory initialized: $script:ImageMountRoot"
+    }
+    else {
+        $mountRootStatus = "Existing empty physical image mount directory reused: $script:ImageMountRoot"
+    }
 
     Write-Host "Temporary workspace initialized: $workRoot" -ForegroundColor Green
-    Write-Host "Physical image mount directory initialized: $script:ImageMountRoot" -ForegroundColor Green
+    Write-Host $mountRootStatus -ForegroundColor Green
     Write-Log -msg "Temporary workspace initialized: $workRoot"
-    Write-Log -msg "Physical image mount directory initialized: $script:ImageMountRoot"
+    Write-Log -msg $mountRootStatus
 }
 
 
