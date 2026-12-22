@@ -766,20 +766,8 @@ if ($NoISO -eq "no") {
     $OscdimgPath = Split-Path -Path $OscdimgDownloadPath -Parent
 }
 
-# Load the original answer-file template once into memory for ISO builds.
-# The source template is never edited or copied to an intermediate disk location.
+# Original answer-file template path; loaded only after AIRemove has been resolved.
 $autounattendXmlPath = Join-Path -Path $scriptDirectory -ChildPath "autounattend.xml"
-$autounattendDocument = $null
-if ($NoISO -eq "no") {
-    if (-not (Test-Path -LiteralPath $autounattendXmlPath -PathType Leaf)) {
-        throw "The original Autounattend.xml template was not found: $autounattendXmlPath"
-    }
-    $autounattendDocument = Import-WIDSetupXml -Path $autounattendXmlPath
-    if ($DoAIRemove) {
-        $null = Add-WIDUnattendFirstLogonCommand -XmlDocument $autounattendDocument
-    }
-    $null = Test-WIDUnattendXml -XmlDocument $autounattendDocument
-}
 
 # Mount ISO Dialog
 function Select-ISOFile {
@@ -1222,6 +1210,20 @@ $DoWindowsPackagesRemove = Get-ParameterValue -ParameterValue $WindowsPackagesRe
 $DoAIRemove = Get-ParameterValue -ParameterValue $AIRemove -DefaultValue $true -Question "Remove Microsoft Copilot and optional AI components?" -Description "Default: Yes. Removes Microsoft Copilot at first logon; Windows 11 also receives supported offline AI cleanup."
 if ([int]$buildNumber -lt 22000 -and $DoAIRemove) {
     Write-Log -msg "Windows 10: offline AI component servicing is skipped; exact Microsoft.Copilot removal is scheduled for first logon."
+}
+
+# Load and validate the source answer file in memory for full ISO builds only.
+# Do not create an intermediate copy or modify the repository template.
+$autounattendDocument = $null
+if ($NoISO -eq "no") {
+    if (-not (Test-Path -LiteralPath $autounattendXmlPath -PathType Leaf)) {
+        throw "The original Autounattend.xml template was not found: $autounattendXmlPath"
+    }
+    $autounattendDocument = Import-WIDSetupXml -Path $autounattendXmlPath
+    if ($DoAIRemove) {
+        $null = Add-WIDUnattendFirstLogonCommand -XmlDocument $autounattendDocument
+    }
+    $null = Test-WIDUnattendXml -XmlDocument $autounattendDocument
 }
 $DoTPMBypass = $false
 if ($NoISO -eq "no") {
