@@ -587,7 +587,8 @@
       "Id": "edge",
       "Name": "Microsoft Edge",
       "DisplayNames": [
-        "Microsoft.MicrosoftEdge.Stable"
+        "Microsoft.MicrosoftEdge.Stable",
+        "Microsoft.MicrosoftEdge"
       ],
       "Category": "Browser",
       "Description": "Microsoft Edge browser package",
