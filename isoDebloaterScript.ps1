@@ -22,7 +22,7 @@ param(
     [ValidateSet("yes", "no")]$WindowsPackagesRemove = "",
     [ValidateSet("Recommended", "Interactive", "CustomProfile")]$WindowsPackagesMode = "",
     [string]$WindowsPackagesProfilePath = "",
-    [ValidateSet("yes", "no")]$AIRemove = "yes",
+    [ValidateSet("yes", "no")]$AIRemove = "",
     [string]$TPMBypass = "",
     [ValidateSet("yes", "no")]$DisableDeviceEncryption = "",
     [ValidateSet("yes", "no")]$UserFoldersEnable = "",
