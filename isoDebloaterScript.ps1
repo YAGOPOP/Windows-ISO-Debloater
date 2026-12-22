@@ -22,7 +22,7 @@ param(
     [ValidateSet("yes", "no")]$WindowsPackagesRemove = "",
     [ValidateSet("Recommended", "Interactive", "CustomProfile")]$WindowsPackagesMode = "",
     [string]$WindowsPackagesProfilePath = "",
-    [ValidateSet("yes", "no")]$AIRemove = "",
+    [ValidateSet("yes", "no")]$AIRemove = "yes",
     [string]$TPMBypass = "",
     [ValidateSet("yes", "no")]$DisableDeviceEncryption = "",
     [ValidateSet("yes", "no")]$UserFoldersEnable = "",
@@ -437,6 +437,11 @@ if ($NoISO -eq "no") {
     Import-Module -Name $script:oscdimgResolverModule -Force -ErrorAction Stop
 }
 Import-Module -Name $script:imageServicingModule -Force -ErrorAction Stop
+$script:windowsSetupXmlModule = Join-Path -Path $PSScriptRoot -ChildPath 'Modules\WindowsSetupXml\WindowsSetupXml.psm1'
+if (-not (Test-Path -LiteralPath $script:windowsSetupXmlModule -PathType Leaf)) {
+    throw "Required module was not found: '$script:windowsSetupXmlModule'."
+}
+Import-Module -Name $script:windowsSetupXmlModule -Force -ErrorAction Stop
 $script:windowsTerminalModule = Join-Path -Path $PSScriptRoot -ChildPath 'Modules\WindowsTerminal\WindowsTerminal.psm1'
 if (-not (Test-Path -LiteralPath $script:windowsTerminalModule -PathType Leaf)) {
     throw "Required module was not found: '$script:windowsTerminalModule'."
@@ -761,15 +766,19 @@ if ($NoISO -eq "no") {
     $OscdimgPath = Split-Path -Path $OscdimgDownloadPath -Parent
 }
 
-# Autounattend.xml Path
-$autounattendXmlPath = Join-Path -Path $scriptDirectory -ChildPath "Autounattend.xml"
-
-# Download Autounattend.xml if not exists
-if ($NoISO -eq "no" -and -not (Test-Path $autounattendXmlPath)) {
-    $ProgressPreference = 'SilentlyContinue'
-    try { Invoke-WebRequest "https://itsnileshhere.github.io/Windows-ISO-Debloater/autounattend.xml" -OutFile $autounattendXmlPath -UseBasicParsing }
-    catch { Write-Log -msg "Warning: Unable to download Autounattend.xml" }
-    finally { $ProgressPreference = 'Continue' }
+# Load the original answer-file template once into memory for ISO builds.
+# The source template is never edited or copied to an intermediate disk location.
+$autounattendXmlPath = Join-Path -Path $scriptDirectory -ChildPath "autounattend.xml"
+$autounattendDocument = $null
+if ($NoISO -eq "no") {
+    if (-not (Test-Path -LiteralPath $autounattendXmlPath -PathType Leaf)) {
+        throw "The original Autounattend.xml template was not found: $autounattendXmlPath"
+    }
+    $autounattendDocument = Import-WIDSetupXml -Path $autounattendXmlPath
+    if ($DoAIRemove) {
+        $null = Add-WIDUnattendFirstLogonCommand -XmlDocument $autounattendDocument
+    }
+    $null = Test-WIDUnattendXml -XmlDocument $autounattendDocument
 }
 
 # Mount ISO Dialog
@@ -1210,9 +1219,9 @@ $DoDisableAutoUpdate = Get-ParameterValue -ParameterValue $DisableAutoUpdate -De
 $DoNetherlandsRegion = Get-ParameterValue -ParameterValue $NetherlandsRegion -DefaultValue $true -Question "Set Netherlands as the default OOBE region?" -Description "Default: Yes. Sets the OOBE default location to Netherlands (GeoID 176)."
 $DoCapabilitiesRemove = Get-ParameterValue -ParameterValue $CapabilitiesRemove -DefaultValue $false -Question "Remove optional Windows capabilities?" -Description "Choose a capability keep profile; known optional capabilities not kept are removed."
 $DoWindowsPackagesRemove = Get-ParameterValue -ParameterValue $WindowsPackagesRemove -DefaultValue $false -Question "Remove optional Windows packages?" -Description "Default: No. Uses a package keep profile; only known Installed packages are eligible for removal."
-$DoAIRemove = $false
-if ($buildNumber -ge 22000) {
-    $DoAIRemove = Get-ParameterValue -ParameterValue $AIRemove -DefaultValue $true -Question "Remove optional AI components?" -Description "Default: Yes. Removes provisioned AI apps and applies related app restrictions."
+$DoAIRemove = Get-ParameterValue -ParameterValue $AIRemove -DefaultValue $true -Question "Remove Microsoft Copilot and optional AI components?" -Description "Default: Yes. Removes Microsoft Copilot at first logon; Windows 11 also receives supported offline AI cleanup."
+if ([int]$buildNumber -lt 22000 -and $DoAIRemove) {
+    Write-Log -msg "Windows 10: offline AI component servicing is skipped; exact Microsoft.Copilot removal is scheduled for first logon."
 }
 $DoTPMBypass = $false
 if ($NoISO -eq "no") {
@@ -3435,22 +3444,16 @@ Write-Log -msg "Disabling WinGet Microsoft Store source"
 reg add "HKLM\zSOFTWARE\Policies\Microsoft\Windows\AppInstaller" /v "EnableMicrosoftStoreSource" /t REG_DWORD /d "0" /f 2>&1 | Write-Log
 Write-Host "[DONE]" -ForegroundColor Green
 
-# Autounattend.xml is only included in a full ISO build.
+# Autounattend.xml is only generated for a full ISO build.
 if ($NoISO -eq "no") {
-    if (Test-Path -LiteralPath $autounattendXmlPath -PathType Leaf) {
-        Write-Host -NoNewline ("  Copying Autounattend.xml".PadRight($statusColumn))
-        Write-Log -msg "Copying Autounattend.xml"
-        Copy-Item -LiteralPath $autounattendXmlPath -Destination $destinationPath -Force -ErrorAction Stop
-        Write-Host "[DONE]" -ForegroundColor Green
-    }
-    else {
-        Write-Host -NoNewline ("  Autounattend.xml not found".PadRight($statusColumn))
-        Write-Log -msg "Autounattend.xml not found at $autounattendXmlPath"
-        Write-Host "[SKIPPED]" -ForegroundColor Yellow
-    }
+    Write-Host -NoNewline ("  Generating Autounattend.xml".PadRight($statusColumn))
+    Write-Log -msg "Exporting validated in-memory Autounattend.xml to ISO preparation directory"
+    $preparedAutounattendPath = Join-Path -Path $destinationPath -ChildPath "Autounattend.xml"
+    Export-WIDSetupXml -XmlDocument $autounattendDocument -Path $preparedAutounattendPath
+    Write-Host "[DONE]" -ForegroundColor Green
 }
 else {
-    Write-Log -msg "Autounattend.xml copy skipped in NoISO mode"
+    Write-Log -msg "Autounattend.xml generation skipped in NoISO mode"
 }
 
 # Optionally set the default country/region on the Windows OOBE region-selection page.
