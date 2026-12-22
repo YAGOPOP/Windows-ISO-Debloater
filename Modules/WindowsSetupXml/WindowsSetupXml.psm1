@@ -17,7 +17,7 @@ function New-WIDSetupXmlNamespaceManager {
     $namespaceManager = [System.Xml.XmlNamespaceManager]::new($XmlDocument.NameTable)
     $namespaceManager.AddNamespace('unattend', $script:WIDUnattendNamespace)
     $namespaceManager.AddNamespace('wcm', $script:WIDWcmNamespace)
-    return $namespaceManager
+    return ,$namespaceManager
 }
 
 function Import-WIDSetupXml {
